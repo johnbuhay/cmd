@@ -36,14 +36,16 @@ and leaves installed plugins and user settings alone.
 Run plugin creation and registration commands from the marketplace root.
 Use lowercase kebab-case names. Neither initializer overwrites an existing
 manifest. Catalog updates preserve unknown fields and replace the file
-atomically. Run one writer at a time.
+atomically. A `marketplace.json.lock` file makes concurrent writers wait; if a
+killed run leaves it behind, delete it.
 
 Both validators default to the current directory. Missing descriptions,
 unregistered plugin folders, metadata differences and existing command
 sources produce warnings. Use `--strict` to fail on warnings. Local plugins
 require explicit paths and plugin manifests. The CLI does not support
 `metadata.pluginRoot`.
-Validation covers the local conventions above and does not execute plugins.
+Validation covers the local conventions above and the embedded
+[schemas](internal/cli/schemas/README.md), and does not execute plugins.
 
 Use `--dry-run` to check an operation without writing, `--json` for command
 results on stdout, and `--help` for usage. Exit codes are 0 for success,

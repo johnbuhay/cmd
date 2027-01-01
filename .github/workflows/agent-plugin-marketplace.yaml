@@ -3,16 +3,24 @@ name: Agent Plugin Marketplace CLI (Go build)
 on:
   pull_request:
     branches: [main]
+    paths:
+      - 'agent-plugin-marketplace/**'
+      - '.github/workflows/agent-plugin-marketplace.yaml'
   push:
     branches: [main]
+    paths:
+      - 'agent-plugin-marketplace/**'
+      - '.github/workflows/agent-plugin-marketplace.yaml'
   workflow_dispatch:
 
+# Path-filtered so other tools never trigger it. Do not make it a required
+# check: a pull request that skips it would wait for it forever.
 permissions:
   contents: read
 
 jobs:
   check:
-    name: Test, vet and build
+    name: agent-plugin-marketplace
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -26,6 +34,8 @@ jobs:
         with:
           go-version-file: agent-plugin-marketplace/go.mod
           cache-dependency-path: agent-plugin-marketplace/go.sum
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
       - name: Test and vet
         run: make test
       - name: Build CLI

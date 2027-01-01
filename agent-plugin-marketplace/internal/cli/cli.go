@@ -7,11 +7,12 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 
 	"github.com/spf13/cobra"
 )
 
-var Version = "0.3.0"
+var Version = "0.4.0"
 
 type options struct {
 	remoteOptions
@@ -87,6 +88,10 @@ func Run(args []string, out, stderr io.Writer) int {
 		c.Flags().BoolVar(&o.strict, "strict", false, "Fail on warnings")
 	}
 	c, err := root.ExecuteC()
+	// A flag error stops parsing before a later --json is seen.
+	if err != nil && slices.Contains(args, "--json") {
+		o.machine = true
+	}
 	if err == nil && code == 2 {
 		return 0
 	}

@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"go.yaml.in/yaml/v3"
 )
 
 var slug = regexp.MustCompile("^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -120,11 +118,12 @@ func (o *options) checkPlugin(path string) error {
 		return err
 	}
 	defer r.Close()
-	_, err = o.inspect(r, ".")
+	_, err = o.inspect(r, ".", nil)
 	return o.finish(err)
 }
 
-func (o *options) inspect(root *os.Root, path string) (object, error) {
+// inspect checks one plugin. entry is its marketplace entry, if any.
+func (o *options) inspect(root *os.Root, path string, entry object) (object, error) {
 	for d := path; d != "."; d = filepath.Dir(d) {
 		if err := realDir(root, d); err != nil {
 			return nil, err
@@ -136,7 +135,17 @@ func (o *options) inspect(root *os.Root, path string) (object, error) {
 	}
 	defer r.Close()
 	m, err := read(r, o.manifest())
+	if errors.Is(err, fs.ErrNotExist) && entry["strict"] == false {
+		// The marketplace entry stands in for the manifest.
+		m, err = object{"name": entry["name"], "description": entry["description"]}, nil
+		if str(m, "description") == "" {
+			delete(m, "description")
+		}
+	}
 	if err != nil {
+		return nil, err
+	}
+	if err := checkSchema(pluginSchema, o.manifest(), m); err != nil {
 		return nil, err
 	}
 	if !validName(str(m, "name")) {
@@ -152,61 +161,26 @@ func (o *options) inspect(root *os.Root, path string) (object, error) {
 		o.warnings = append(o.warnings, str(m, "name")+": missing description")
 	}
 	for _, d := range []string{"skills", "agents", "commands", "hooks", "output-styles"} {
-		if err := realDir(r, d); errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
+		if err := realDir(r, d); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
-		}
-		if d != "skills" {
-			continue
-		}
-		dirs, err := fs.ReadDir(r.FS(), d)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range dirs {
-			if strings.HasPrefix(item.Name(), ".") {
-				continue
-			}
-			if !item.IsDir() {
-				return nil, fmt.Errorf("expected skill directory skills/%s", item.Name())
-			}
-			file := "skills/" + item.Name() + "/SKILL.md"
-			data, err := r.ReadFile(file)
-			if err != nil {
-				return nil, err
-			}
-			if err := skill(data); err != nil {
-				return nil, fmt.Errorf("%s: %w", file, err)
-			}
 		}
 	}
-	for _, file := range []string{"hooks/hooks.json", ".mcp.json", ".lsp.json"} {
-		if _, err := read(r, file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := o.contents(r, m); err != nil {
+		return nil, err
+	}
+	for file, key := range map[string]string{"hooks/hooks.json": "hooks", ".mcp.json": "mcpServers", ".lsp.json": "lspServers"} {
+		content, err := read(r, file)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			err = checkSection(key, file, content)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
 	return m, nil
-}
-
-func skill(data []byte) error {
-	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
-	if lines[0] == "---" {
-		for i := 1; i < len(lines); i++ {
-			if lines[i] != "---" {
-				continue
-			}
-			var meta object
-			if err := yaml.Unmarshal([]byte(strings.Join(lines[1:i], "\n")), &meta); err != nil {
-				return err
-			}
-			if !validName(str(meta, "name")) || strings.TrimSpace(str(meta, "description")) == "" {
-				return errors.New("expected frontmatter name and description")
-			}
-			return nil
-		}
-	}
-	return errors.New("missing YAML frontmatter")
 }
 
 func (o *options) checkMarket(path string) error {
@@ -222,13 +196,17 @@ func (o *options) checkMarket(path string) error {
 	if err := header(m); err != nil {
 		return err
 	}
-	if err := realDir(r, "plugins"); err != nil {
+	if err := checkSchema(marketSchema, o.market(), withoutNewSources(m)); err != nil {
+		return err
+	}
+	// plugins/ is only needed by entries that use it.
+	if err := realDir(r, "plugins"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	local := map[string]object{}
 	var problems []error
 	inspect := func(p string, e object) {
-		plugin, err := o.inspect(r, p)
+		plugin, err := o.inspect(r, p, e)
 		if err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", p, err))
 			return
@@ -260,7 +238,7 @@ func (o *options) checkMarket(path string) error {
 		inspect(p, e)
 	}
 	dirs, err := fs.ReadDir(r.FS(), "plugins")
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	for _, d := range dirs {
