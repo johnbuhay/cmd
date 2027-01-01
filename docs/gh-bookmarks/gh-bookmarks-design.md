@@ -3,97 +3,130 @@
 Why `gh-bookmarks` behaves as it does, for someone changing it.
 See also: [how-to](gh-bookmarks-howto.md), [review](gh-bookmarks-review.md), [source](../../gh-bookmarks/).
 
-Written 2026-12-31 against commit `83aafd5`. Established by reading the source; see [Evidence](#evidence).
+Keep this on internal versions until a human has reviewed and verified it.
+
+_Created using Anthropic Claude._
+
+Written 2026-12-31 and updated the same day, when the tool moved all its requests to `gh api`. See
+[Evidence](#evidence) for what was run.
 
 ## Central idea
 
-The tool is a one-shot export. It takes a fresh snapshot of repository lists from GitHub and turns it
-into a bookmark file that a browser can import, so the address bar can complete repository names. It
-keeps no state between runs except the access token.
+The tool turns repository lists into a bookmark file, and leaves everything about GitHub access to the
+[GitHub CLI](https://cli.github.com). Every request is a `gh api` call, so the tool handles no token.
+It keeps no state between runs.
 
-The snapshot is the union of two lists:
+The output is two lists, merged, with each repository kept once:
 
-| List | Selected by | Request |
+| List | Selected by | Endpoint |
 |---|---|---|
-| Owner's repositories | The first argument, or the token's username if there is none | `GET /users/{name}/repos` |
-| Starred repositories | Always the token's user; the argument does not change it | `GET /user/starred` |
+| Your repositories | No owner, or your own username (any case) | `user/repos?affiliation=owner` |
+| An organization's repositories | An owner that GitHub reports as `Organization` | `orgs/{org}/repos` |
+| Another user's repositories | Any other owner | `users/{name}/repos` (public only) |
+| Starred repositories | Always the signed-in account; the owner does not change it | `user/starred` |
+
+Only when an owner is given, the tool first asks for `user`, to compare names, and then for
+`users/{name}`, to find the kind of account.
 
 ## Choices
 
-1. **Token in the OS keyring, prompted once.** No token in flags, environment or config files. The
-   cost is a separate backend per operating system, and only macOS and Linux have one.
-2. **One backend per platform, no fallback.** macOS uses the `login` keychain. Linux uses the kernel
-   session keyring (`keyctl`), which needs no desktop secret service but does not outlive the session.
-3. **The owner is the only input.** It defaults to you.
-4. **Fail on any listing error.** A failed page ends the run before the file is written, so a partial
-   list is never written. A file from an earlier run stays in place.
-5. **Browser import format, grouped by owner.** Each owner becomes a folder named
-   `github.com/<owner>`, so imported bookmarks stay grouped.
-6. **`html/template`, not string concatenation.** Repository names and URLs are escaped.
+1. **`gh` holds the credentials.** Sign-in, storage, scopes and token refresh belong to `gh`. The cost
+   is that `gh` must be installed and signed in, and the tool can see whatever those credentials see.
+2. **No Go module dependencies.** An earlier version used 17 modules. There is also no
+   platform-specific code.
+3. **The host is fixed.** Every call passes `--hostname github.com`.
+4. **`gh` does the paging.** Listings use `--paginate --slurp`, which returns all pages in one array.
+5. **`gh`'s error text is shown.** It says why a request failed and how to sign in.
+6. **One deadline for the run.** `-timeout` (default 5 minutes) covers every call. At the deadline the
+   running `gh` process is killed.
+7. **All or nothing.** Any failed call ends the run before writing. The file is written to a temporary
+   file in the same directory and renamed into place, with mode 0600 because it can name private
+   repositories.
+8. **Browser import format, grouped by owner.** Each owner becomes a folder named
+   `github.com/<owner>`.
+9. **`html/template`, not string concatenation.** Repository names and URLs are escaped.
+
+### Credentials are `gh`'s to store
+
+`gh auth login --help` (version 2.108.0) says the token goes in the system credential store, and that
+if none is found or usable, `gh` falls back to a plain text file. `gh auth status` shows where it is.
 
 ## Order of operations
 
+Any failure not drawn ends the run with exit 1.
+
 ```mermaid
 flowchart TD
-    open["Open the keyring"] -->|"fails"| dead["Exit 1"]
-    open -->|"ok"| read{"Token read succeeds?"}
-    read -->|"yes"| arg{"First argument non-empty?"}
-    read -->|"any error"| prompt["Prompt for a token"]
-    prompt -->|"stdin is not a terminal"| dead
-    prompt -->|"ok"| store["Store it, unchecked"]
-    store -->|"fails"| dead2["Exit 2"]
-    store --> arg
-    arg -->|"yes"| owner["List that owner"]
-    arg -->|"no"| who["GET /user for the username"]
-    who -->|"ok"| owner
-    who -->|"error, ignored"| mine["List GET /user/repos instead"]
-    owner -->|"error"| dead
-    mine -->|"error"| dead
-    owner --> stars["List starred"]
-    mine --> stars
-    stars -->|"error"| dead
-    stars --> write["Write ./bookmarks.html"]
-    write -->|"ok or failed"| done["Exit 0"]
+    args{"Arguments valid?"} -->|"no"| usage["Exit 2"]
+    args -->|"--help"| help["Exit 0"]
+    args -->|"yes"| deadline["Start the run deadline"]
+    deadline --> owner{"Owner given?"}
+    owner -->|"no"| mine["List user/repos"]
+    owner -->|"yes"| who["Get user"]
+    who -->|"same name"| mine
+    who -->|"different name"| kind["Get users/owner"]
+    kind -->|"Organization"| org["List orgs/owner/repos"]
+    kind -->|"otherwise"| user["List users/owner/repos"]
+    mine --> stars["List user/starred"]
+    org --> stars
+    user --> stars
+    stars --> render["Remove duplicates and render"]
+    render --> write["Write temporary file, then rename"]
+    write -->|"ok"| done["Exit 0"]
+    write -->|"fails"| dead["Exit 1"]
 ```
 
-Both listings request 100 items per page and follow `NextPage` until it is zero.
+Each box that gets or lists is one `gh api` run. Listings ask for 100 items per page.
 
 ## Interface
 
-| Input | Required | Read by | Notes |
+| Input | Required | Default | Notes |
 |---|---|---|---|
-| `$1` owner | No | `GetGitHubOrg` | Further arguments are ignored with a warning. There are no flags |
-| Token | Yes | Keyring, else a terminal prompt | No environment variable or flag supplies it |
-| Working directory | Yes | `createBookmarksHTML` | Receives `bookmarks.html`, replacing any existing file |
-
-| Keyring setting | macOS | Linux |
-|---|---|---|
-| Backend | Keychain, `login` | `keyctl`, session scope |
-| Service or keyring name | `github.com` | `github-token` |
-| Item key | `token` | `token` |
+| `owner` | No | You | One only, after any flags. Letters, digits, `_` and `-`, not starting with `-` |
+| `-o <file>` | No | `bookmarks.html` | Replaced if it exists. The directory must exist |
+| `-timeout <duration>` | No | `5m` | Limit for the whole run. Must be positive |
+| `gh` on `PATH` | Yes | | Signed in, or given a token in the environment |
+| `GH_TOKEN`, `GITHUB_TOKEN` | No | | Read by `gh`, not by the tool. Either one overrides the stored login, `GH_TOKEN` first |
 
 | Exit | Cause |
 |---|---|
-| 0 | Finished, **including** a failure to write or render the file |
-| 1 | Keyring would not open, prompt failed, or a listing failed |
-| 2 | Token could not be stored, or a Go panic (unsupported OS) |
+| 0 | File written, or help printed |
+| 1 | `gh` missing, a `gh` call failed or timed out, bad reply, or write failure |
+| 2 | Bad flag or argument |
 
 ## Assumptions
 
-- **macOS builds need cgo.** The keychain backend is compiled only with `darwin && cgo`. With
-  `CGO_ENABLED=0` no backend is registered and the run should end with `Opening keyring failed`.
-- **Only `github.com` is supported.** The client has no setting for another API host.
-- **The first run needs a terminal.** The prompt cannot read a pipe.
-- **Requests have no deadline.** The context is `context.Background()` and no client timeout is set.
+- **Go 1.26 or later builds it** (`go.mod`). Built here with Go 1.27.5.
+- **`gh` supports `api --paginate --slurp`.** Only the help of version 2.108.0 was read. The minimum
+  version is not known.
+- **Only `github.com` is supported.**
+- **No retry in the tool.** What `gh` retries was not checked.
+- **Killing `gh` can interrupt a token refresh.** The `gh auth login` help warns that this can lose the
+  credential. Keep the deadline generous.
+- **The file mode protects macOS and Linux.** Windows does not apply Unix permissions the same way
+  (unverified).
 - **The module path ends in `/v2`.** A remote `go install` would depend on matching tags, which were
   not checked.
 
+## Continuous integration
+
+`.github/workflows/gh-bookmarks.yaml` checks formatting, runs `make test` and `make build` on Linux,
+with the Go cache off. It runs only when `gh-bookmarks/` or the workflow changes, or by hand. Do not
+make it a required check, because a pull request that skips it would wait for it. It has not run yet.
+
 ## Evidence
+
+All local runs were on 2026-12-31, on macOS with Go 1.27.5.
 
 | Claim | How it was established |
 |---|---|
-| Control flow, messages, exit paths | Read `gh-bookmarks/*.go` |
-| Request paths | Read `go-github` v38.1.0 source |
-| Keyring behaviour | Read `99designs/keyring` v1.2.2 source |
-| `/users/{name}/repos` returns public repositories | [GitHub REST documentation](https://docs.github.com/en/rest/repos/repos#list-repositories-for-a-user), not a live call |
-| Escaping, folder order, duplicates, exit 0 on write failure | Ran a copy of `bookmarks.go` with a stubbed repository type, on macOS with Go 1.27.5 |
+| Builds | `make build` |
+| Endpoints, page merging, duplicates, file mode, failure handling, escaping | `make test`, with a fake `gh` function |
+| Missing `gh`, its error text, the deadline | `TestRunGH`, with a stand-in `gh` script |
+| Linux and Windows code compiles | `go vet` for `linux` and `windows` |
+| No module dependencies | `go list -m all` |
+| `--slurp`, credential storage, token variables | Help text of `gh` 2.108.0 |
+| `users/{name}/repos` returns public repositories | [GitHub REST documentation](https://docs.github.com/en/rest/repos/repos#list-repositories-for-a-user), not a live call |
+
+**Not covered:** any real `gh api` call, older `gh` versions, CI, running on Linux or Windows, browser
+import and `govulncheck`.

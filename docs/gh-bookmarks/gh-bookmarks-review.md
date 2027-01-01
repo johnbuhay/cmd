@@ -3,23 +3,28 @@
 Functional defects in `gh-bookmarks`, with evidence and a fix order.
 See also: [design](gh-bookmarks-design.md), [how-to](gh-bookmarks-howto.md), [source](../../gh-bookmarks/).
 
+> **Status (updated 2026-12-31): all ten findings are addressed** in the current code, which makes
+> every request with `gh api` and no longer handles a token. This was checked with local tests and a
+> fake `gh`, not against real GitHub. See [Verified after the fix](#verified-after-the-fix). The
+> findings below describe commit `83aafd5`, not the current code.
+
 Written 2026-12-31 against commit `83aafd5`. The tool was not run and not built. This is not a
 security review.
 
 ## Findings
 
-| ID | Severity | Finding | Evidence |
-|---|---|---|---|
-| H1 | High | Only public repositories are listed for the owner | Source and GitHub documentation |
-| H2 | High | A bad token is stored and cannot be replaced from the tool | Source |
-| M1 | Medium | Any token read error leads to a prompt and an overwrite | Source |
-| M2 | Medium | A failed username lookup silently changes what is exported | Source |
-| M3 | Medium | A failed write exits 0 | Stubbed run |
-| M4 | Medium | Owned and starred repositories are duplicated | Source and stubbed run |
-| L1 | Low | Flags are treated as owner names | Source |
-| L2 | Low | Unsupported builds fail without a useful message | Source |
-| L3 | Low | No request timeout or retry | Source |
-| L4 | Low | No tests, CI or usage instructions | Repository listing |
+| ID | Severity | Finding | Evidence | Fix |
+|---|---|---|---|---|
+| H1 | High | Only public repositories are listed for the owner | Source and GitHub documentation | `user/repos` for you, `orgs/{org}/repos` for organizations. Other users stay public only |
+| H2 | High | A bad token is stored and cannot be replaced from the tool | Source | Token handling removed; `gh` owns sign-in |
+| M1 | Medium | Any token read error leads to a prompt and an overwrite | Source | Token handling removed |
+| M2 | Medium | A failed username lookup silently changes what is exported | Source | A failed lookup ends the run |
+| M3 | Medium | A failed write exits 0 | Stubbed run | Exit 1; the file is replaced in one step, so an older one survives |
+| M4 | Medium | Owned and starred repositories are duplicated | Source and stubbed run | Each full name kept once |
+| L1 | Low | Flags are treated as owner names | Source | Parsed with `flag`; extra arguments are an error |
+| L2 | Low | Unsupported builds fail without a useful message | Source | Token handling removed, with all platform-specific code |
+| L3 | Low | No request timeout or retry | Source | `-timeout` limits the whole run, default 5m. No retry in the tool |
+| L4 | Low | No tests, CI or usage instructions | Repository listing | Tests, `Makefile`, usage in the README, new CI workflow (not yet run) |
 
 "Stubbed run" means a copy of `bookmarks.go` compiled with a stand-in repository type. It shows how
 the generator behaves and nothing about GitHub or the keyring.
@@ -102,6 +107,8 @@ does not say how to build or run it, although the root README says it should.
 
 ## Fix order
 
+The order proposed for commit `83aafd5`, kept as the record.
+
 1. **H1**, because a successful run currently gives an incomplete result for the tool's main use.
 2. **H2 and M1** together. Both are in the token path, and M1 done alone leaves no way to re-prompt.
 3. **M2 and M3**, small changes that stop failures looking like success.
@@ -112,6 +119,32 @@ does not say how to build or run it, although the root README says it should.
 
 No build, `go vet`, `go test`, live GitHub request, keyring operation, Linux run or browser import.
 Security and dependency advisories are outside this review.
+
+That describes the original review. What was checked later is below.
+
+## Verified after the fix
+
+Run on 2026-12-31, on macOS with Go 1.27.5.
+
+| Check | Result | Covers |
+|---|---|---|
+| `make build` | Passed | Build |
+| `make test`: `go test` on macOS, `go vet` for `darwin`, `linux` and `windows` | Passed | All tests below |
+| `TestOwnerEndpoint` | Passed | H1 |
+| `TestRunWritesOwnAndStarred` | Passed | M4, page merging, file mode 0600 |
+| `TestFailureLeavesOldFile` | Passed | M2, M3 |
+| `TestWriteError` | Passed | M3 |
+| `TestRunGH` (stand-in `gh` script) | Passed | L3, missing `gh`, error text |
+| `TestParseArgs`, `TestEscaping` | Passed | L1, escaping |
+| `gh-bookmarks --help`; two arguments, unknown flag, `-reset-token`, bad owner, zero timeout | Exit 0; exit 2 each | L1 |
+| `go list -m all` | Only the module itself | H2, M1, L2: no keyring library |
+| `gofmt -l` and `actionlint` | Passed | L4 |
+
+H2, M1 and L2 are addressed because the code they describe no longer exists. That was checked by
+reading the source.
+
+**Not covered:** any real `gh api` call; the minimum `gh` version that has `--slurp` (only the help of
+2.108.0 was read); CI itself; running on Linux or Windows; browser import; and `govulncheck`.
 
 Keep this on internal versions until a human has reviewed and verified it.
 

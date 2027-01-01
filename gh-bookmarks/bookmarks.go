@@ -4,35 +4,11 @@ import (
 	"fmt"
 	"html/template"
 	"os"
+	"path/filepath"
 	"strings"
-
-	"github.com/google/go-github/v38/github"
 )
 
-func createBookmarksHTML(repos []*github.Repository) {
-	// Create an HTML bookmark file from the list of repos
-	htmlContent := generateHTMLBookmarks(repos)
-
-	// Write the HTML content to a file
-	err := writeToFile("bookmarks.html", htmlContent)
-	if err != nil {
-		fmt.Printf("Error writing HTML file: %v\n", err)
-	}
-}
-
-func generateHTMLBookmarks(repos []*github.Repository) string {
-	// Group repositories by owner
-	groupedRepos := make(map[string][]*github.Repository)
-
-	// map the list of repo URLs to the owner URL
-	// doing it here is simpler than using text/template
-	for _, repo := range repos {
-		groupedRepos[strings.TrimPrefix(*repo.Owner.HTMLURL, "https://")] = append(groupedRepos[strings.TrimPrefix(*repo.Owner.HTMLURL, "https://")], repo)
-	}
-
-	// Create an HTML template
-	tmpl := `
-<!DOCTYPE NETSCAPE-Bookmark-file-1>
+var bookmarksTemplate = template.Must(template.New("bookmarks").Parse(`<!DOCTYPE NETSCAPE-Bookmark-file-1>
 <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
 <TITLE>Bookmarks</TITLE>
 <H1>Bookmarks</H1>
@@ -46,26 +22,53 @@ func generateHTMLBookmarks(repos []*github.Repository) string {
     </DL><p>
 {{- end}}
 </DL><p>
-`
+`))
 
-	// Execute the template to generate the HTML content
-	var htmlContent strings.Builder
-	t := template.Must(template.New("bookmark").Parse(tmpl))
-	err := t.Execute(&htmlContent, groupedRepos)
-	if err != nil {
-		fmt.Printf("Error executing template: %v\n", err)
+// unique keeps the first entry for each full name.
+func unique(repos []repo) []repo {
+	seen := make(map[string]bool, len(repos))
+	var out []repo
+	for _, r := range repos {
+		if !seen[r.FullName] {
+			seen[r.FullName] = true
+			out = append(out, r)
+		}
 	}
-
-	return htmlContent.String()
+	return out
 }
 
-func writeToFile(filename, content string) error {
-	file, err := os.Create(filename)
+// renderBookmarks builds the file, with one folder for each owner.
+func renderBookmarks(repos []repo) (string, error) {
+	folders := make(map[string][]repo)
+	for _, r := range repos {
+		folder := strings.TrimPrefix(r.Owner.HTMLURL, "https://")
+		folders[folder] = append(folders[folder], r)
+	}
+	var b strings.Builder
+	if err := bookmarksTemplate.Execute(&b, folders); err != nil {
+		return "", fmt.Errorf("building the bookmarks: %w", err)
+	}
+	return b.String(), nil
+}
+
+// writeFile replaces name in one step, so a failure leaves any older file as it
+// was. The file can name private repositories, so only its owner can read it.
+func writeFile(name, content string) (err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(name), ".gh-bookmarks-*") // mode 0600
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-
-	_, err = file.WriteString(content)
-	return err
+	defer func() {
+		if err != nil {
+			tmp.Close()
+			os.Remove(tmp.Name())
+		}
+	}()
+	if _, err = tmp.WriteString(content); err != nil {
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), name)
 }

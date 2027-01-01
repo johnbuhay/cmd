@@ -19,3 +19,7 @@
 
 # Go workspace file
 go.work
+
+# gh-bookmarks output can name private repositories
+bookmarks.html
+.gh-bookmarks-*

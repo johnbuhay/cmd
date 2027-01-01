@@ -2,122 +2,95 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
+	"net/url"
+	"os/exec"
 	"strings"
-
-	"github.com/google/go-github/v38/github"
-	"golang.org/x/crypto/ssh/terminal"
 )
 
-// GitHubClient embeds the github.Client so I can create this "class"
-type GitHubClient struct {
-	*github.Client
+// repo is the part of a GitHub repository that a bookmark needs.
+type repo struct {
+	FullName string `json:"full_name"`
+	HTMLURL  string `json:"html_url"`
+	Owner    struct {
+		HTMLURL string `json:"html_url"`
+	} `json:"owner"`
 }
 
-// GetGitHubOrg checks args for input and defaults to the username associated with the GitHub token if none are provided
-func (gh *GitHubClient) GetGitHubOrg() string {
-	org := ""
-	if len(os.Args) > 1 {
-		org = os.Args[1]
-	}
+// ghFunc runs the GitHub CLI and returns its standard output.
+type ghFunc func(ctx context.Context, args ...string) ([]byte, error)
 
-	if len(os.Args) > 2 {
-		fmt.Println("warn: extra arguments found, only using the first")
+// runGH runs gh, which holds the credentials. Its error text is kept, because
+// it says why a request failed and how to sign in.
+func runGH(ctx context.Context, args ...string) ([]byte, error) {
+	var stdout, stderr strings.Builder
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	switch {
+	case err == nil:
+		return []byte(stdout.String()), nil
+	case errors.Is(err, exec.ErrNotFound):
+		return nil, errors.New("the GitHub CLI (gh) is not installed: see https://cli.github.com")
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("gh did not finish in time (see -timeout): %w", ctx.Err())
 	}
-
-	if org == "" {
-		// If no input is provided, default to the username associated with the GitHub token
-		username, _ := gh.GetGitHubUsername()
-		org = username
-	}
-
-	return org
+	return nil, fmt.Errorf("gh %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 }
 
-func readGitHubToken() (string, error) {
-	secret, err := getToken()
+// api makes a GET request to github.com with "gh api" and decodes the reply.
+func api(ctx context.Context, gh ghFunc, out any, args ...string) error {
+	data, err := gh(ctx, append([]string{"api", "--hostname", "github.com"}, args...)...)
 	if err != nil {
-		return string(secret), err
+		return err
 	}
-	return strings.TrimSpace(string(secret)), nil
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("decoding the reply from gh: %w", err)
+	}
+	return nil
 }
 
-func writeGitHubToken(input string) error {
-	return storeToken(input)
+// list returns every page of a repository listing.
+func list(ctx context.Context, gh ghFunc, endpoint string) ([]repo, error) {
+	var pages [][]repo // --slurp wraps the pages in one array
+	if err := api(ctx, gh, &pages, "--paginate", "--slurp", endpoint); err != nil {
+		return nil, err
+	}
+	var all []repo
+	for _, page := range pages {
+		all = append(all, page...)
+	}
+	return all, nil
 }
 
-// GetGitHubUsername returns the username associated with the provided token, otherwise returns with error
-func (gh *GitHubClient) GetGitHubUsername() (string, error) {
-	user, _, err := gh.Client.Users.Get(context.Background(), "")
-	if err != nil {
-		return "", err
+// ownedRepos lists the repositories of owner, or of the signed-in user when
+// owner is empty. Each kind of owner has its own endpoint, and only some of
+// them include private repositories.
+func ownedRepos(ctx context.Context, gh ghFunc, owner string) ([]repo, error) {
+	const own = "user/repos?affiliation=owner&per_page=100"
+	if owner == "" {
+		return list(ctx, gh, own)
 	}
-	return *user.Login, nil
-}
-
-// getGitHubTokenFromUser reads input from the user without echoing it to the terminal
-func getGitHubTokenFromUser() (string, error) {
-	fmt.Print("GitHub access token not found. Please enter your GitHub access token: ")
-	bytePassword, err := terminal.ReadPassword(int(os.Stdin.Fd()))
-	fmt.Println()
-
-	if err != nil {
-		return "", err
+	var user struct {
+		Login string `json:"login"`
 	}
-	p := string(bytePassword)
-	return p, nil
-}
-
-func (gh *GitHubClient) GetOrgRepositories() ([]*github.Repository, error) {
-	opt := &github.RepositoryListOptions{
-		ListOptions: github.ListOptions{PerPage: 100},
+	if err := api(ctx, gh, &user, "user"); err != nil {
+		return nil, err
 	}
-
-	// Set the org value with a function that prompts the user
-	// default retrieves the GitHub username using the token
-	org := gh.GetGitHubOrg()
-	var repos []*github.Repository
-	for {
-		orgRepos, resp, err := gh.Client.Repositories.List(context.Background(), org, opt)
-		if err != nil {
-			fmt.Printf("Error fetching repositories: %v\n", err)
-			os.Exit(1)
-		}
-		repos = append(repos, orgRepos...)
-		if resp.NextPage == 0 {
-			break
-		}
-		opt.Page = resp.NextPage
+	if strings.EqualFold(owner, user.Login) {
+		return list(ctx, gh, own)
 	}
-
-	return repos, nil
-}
-
-// GetStarredRepositories returns a list of repositories that are starred by the user
-// but not of the StarredRepository type
-func (gh *GitHubClient) GetStarredRepositories() ([]*github.Repository, error) {
-	opt := &github.ActivityListStarredOptions{
-		ListOptions: github.ListOptions{PerPage: 100},
+	var account struct {
+		Type string `json:"type"`
 	}
-
-	var repos []*github.Repository
-	for {
-		starredRepos, resp, err := gh.Client.Activity.ListStarred(context.Background(), "", opt)
-		if err != nil {
-			fmt.Printf("Error fetching repositories: %v\n", err)
-			os.Exit(1)
-		}
-		// https://pkg.go.dev/github.com/google/go-github/v38/github#StarredRepository
-		for _, repo := range starredRepos {
-			repos = append(repos, repo.Repository)
-		}
-
-		if resp.NextPage == 0 {
-			break
-		}
-		opt.Page = resp.NextPage
+	if err := api(ctx, gh, &account, "users/"+url.PathEscape(owner)); err != nil {
+		return nil, err
 	}
-
-	return repos, nil
+	kind := "users"
+	if account.Type == "Organization" {
+		kind = "orgs"
+	}
+	return list(ctx, gh, kind+"/"+url.PathEscape(owner)+"/repos?per_page=100")
 }
