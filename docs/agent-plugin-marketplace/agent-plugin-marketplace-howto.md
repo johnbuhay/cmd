@@ -172,4 +172,4 @@ Success and warnings are on stderr.
 
 ## Verified
 
-The build, create, check and Claude validation steps were run in a temporary copy of the source on macOS. The remote, removal and failure cases were run against the binary, mostly with the `.agent-plugin` layout. No remote source was contacted. The `duplicate plugin source` message and the `version` form of the drift warning were read from the source, not triggered.
+The build, create, check and Claude validation steps were run in a temporary copy of the source on macOS. The remote, removal and failure cases were run against version 0.2.0, mostly with its former `.agent-plugin` layout. Messages added since come from the source and its tests. No remote source was contacted. The `duplicate plugin source` message and the `version` form of the drift warning were read from the source, not triggered.

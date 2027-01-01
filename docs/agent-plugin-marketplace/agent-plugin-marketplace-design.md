@@ -6,7 +6,7 @@ See also: [how-to](agent-plugin-marketplace-howto.md) | [review](agent-plugin-ma
 
 ## The central idea
 
-The tool is an **offline editor and linter for JSON manifests**. It reads and writes files under a directory, never fetches a plugin source and never runs plugin content. A passing `validate` means the metadata follows this tool's conventions. It does not mean a plugin can be fetched, installed or loaded.
+The tool is an **offline editor and linter for JSON manifests**. It reads and writes files under a directory, never fetches a plugin source and never runs plugin content. A passing `validate` means the metadata follows this tool's conventions and the pinned schemas. It does not mean a plugin can be fetched, installed or loaded.
 
 ## What it answers for its caller
 

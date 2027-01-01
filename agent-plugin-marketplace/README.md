@@ -30,8 +30,8 @@ and leaves installed plugins and user settings alone.
 | `plugin-init NAME` | Create `plugins/NAME` without registration. Accepts `--description`, `--version` and `--with skills agents commands hooks mcp lsp output-styles` (choose any subset). |
 | `plugin-add LOCATION` | Register a local path relative to the marketplace root or specify a remote source below. |
 | `plugin-remove NAME` | Remove the entry and keep the files. **`--delete` recursively deletes the matching unshared `plugins/NAME` directory**, including uncommitted files. Preview with `--dry-run`. |
-| `plugin-validate [directory]` | Check the plugin manifest, component paths, JSON configuration files, and skill YAML names and descriptions. |
-| `validate [directory]` | Check layout, owner, names, duplicate entries, local and remote sources, plugin metadata and plugins under `plugins/`. |
+| `plugin-validate [directory]` | Check the plugin manifest and hooks, MCP and LSP files against the schemas, plus component paths and the frontmatter of skills, commands and agents. |
+| `validate [directory]` | Check layout, owner, names, duplicate entries, local and remote sources, plugin metadata, the marketplace schema and plugins under `plugins/`. |
 
 Run plugin creation and registration commands from the marketplace root.
 Use lowercase kebab-case names. Neither initializer overwrites an existing
@@ -42,7 +42,7 @@ killed run leaves it behind, delete it.
 Both validators default to the current directory. Missing descriptions,
 unregistered plugin folders, metadata differences and existing command
 sources produce warnings. Use `--strict` to fail on warnings. Local plugins
-require explicit paths and plugin manifests. The CLI does not support
+require explicit paths, and plugin manifests unless the entry sets `strict: false`. The CLI does not support
 `metadata.pluginRoot`.
 Validation covers the local conventions above and the embedded
 [schemas](internal/cli/schemas/README.md), and does not execute plugins.
@@ -51,12 +51,11 @@ Use `--dry-run` to check an operation without writing, `--json` for command
 results on stdout, and `--help` for usage. Exit codes are 0 for success,
 1 for validation or operation failures and 2 for usage errors.
 
-Run `make test` for tests and vet. With Claude Code installed,
-run `TEST_CLAUDE=1 go test ./internal/cli -run TestClaudeCompatibility -count=1`
-to check a generated marketplace and plugin with Claude's validator.
+Run `make test` for tests and vet. With Claude Code installed, run
+`make test-claude` to check a generated marketplace and plugin with Claude's
+validator. CI does not run it.
 
-
-### Remote plugin sources in v0.2.0
+### Remote plugin sources
 
 Run these examples from a marketplace root. Replace the example locations with your own.
 
