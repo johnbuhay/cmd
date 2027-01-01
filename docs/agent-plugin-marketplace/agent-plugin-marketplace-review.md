@@ -22,7 +22,7 @@ This is a functional review, not a security review.
 | L3 | A catalog update can narrow file permissions | Mode set explicitly |
 | L4 | `SKILL.md` name is not compared with its directory | Warns, so `--strict` fails |
 | L5 | `--json` output depends on flag position | `--json` honoured after a flag error |
-| L6 | CI leaves gaps | Path filter and format check. The compatibility test stays local (`make test-claude`). Not yet run in CI |
+| L6 | CI leaves gaps | Path filter and format check. The compatibility test stays local (`make test-claude`). CI passed on `main` with [#6](https://github.com/johnbuhay/cmd/pull/6) |
 
 The build, tests and vet passed, `gofmt -l` reported nothing, and statement coverage of `internal/cli` was 83.2%. The opt-in `TestClaudeCompatibility` passed with Claude Code 2.1.358.
 
@@ -33,7 +33,7 @@ The build, tests and vet passed, `gofmt -l` reported nothing, and statement cove
 | New tests for H1 to L5 (`review_test.go`) | Failed before, pass after |
 | `go test -race`, `TestClaudeCompatibility` | Passed |
 | 20 parallel `plugin-add` processes | 20 entries, `claude plugin validate` passed |
-| `go vet` for Linux and Windows | Passed; tests were run on macOS only |
+| `go vet` for Linux and Windows | Passed. Tests run on macOS, and on Linux in CI |
 
 ## H1: validation passes plugins that Claude Code rejects
 
