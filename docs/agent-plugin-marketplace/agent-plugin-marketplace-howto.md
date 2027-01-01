@@ -51,7 +51,7 @@ OK plugin-add ./plugins/example
 OK validate .
 ```
 
-Then, if you have Claude Code, run its validator too. This CLI [misses errors that Claude Code reports](agent-plugin-marketplace-review.md#h1-validation-passes-plugins-that-claude-code-rejects).
+Then, if you have Claude Code, run its validator too. This CLI checks against a pinned copy of the schemas, which can lag Claude Code.
 
 ```sh
 claude plugin validate .
@@ -89,13 +89,13 @@ To delete `plugins/NAME` as well, **commit or copy it first**. `--delete` remove
 "$cli" plugin-remove example --delete
 ```
 
-Run one of these forms: once an entry is removed, a second `plugin-remove` says it is not registered. A dry run does not prove the deletion will succeed.
+Run one of these forms: once an entry is removed, a second `plugin-remove` says it is not registered. A dry run does not test permissions, so it does not prove the deletion will succeed.
 
 ## Edit safely
 
-- Run one writing command at a time. Parallel `plugin-add` calls all report `OK` and can lose entries.
-- Review `git diff` after an edit. The catalog is rewritten with sorted keys, and `<`, `>` and `&` become `\u` escapes.
-- In scripts, check the exit code. Put `--json` straight after the program name to get JSON for usage errors too.
+- Writing commands wait for each other through `marketplace.json.lock`.
+- Review `git diff` after an edit. Key order is kept, but the layout is rewritten with two-space indents.
+- In scripts, check the exit code. `--json` also covers usage errors.
 
 ## Messages
 
@@ -112,10 +112,14 @@ Success and warnings are on stderr.
 | `strict validation failed on warnings` | Fix the warnings above it, or drop `--strict` |
 | `openat .claude-plugin/marketplace.json: no such file or directory` | Wrong directory, or an old `.agent-plugin` marketplace: rename its manifest directories to `.claude-plugin` |
 | `openat .claude-plugin/plugin.json: no such file or directory` | The plugin has no manifest in `.claude-plugin/` |
-| `statat plugins: no such file or directory` | Create `plugins/` |
+| `.claude-plugin/marketplace.json.lock exists: ...` | Another run is writing. If none is, delete the file |
+| `.claude-plugin/marketplace.json: duplicate key "X"` | Remove one of the two keys |
+| `warning: skills/<x>/SKILL.md: name does not match its directory` | Rename one so they match |
+| `warning: <name>: agents/<x>.md: missing YAML frontmatter` | Add frontmatter to the agent |
 | `statat <path>: no such file or directory` | The local path does not exist, or a remote shorthand was given without `--source` |
 | `LOCATION looks like a remote address (not shown): select --source` | A URL or `user@host` address was given as a local path. Add `--source` |
 | `<name>: a local source looks like a remote address (not shown)` | The catalog holds a URL as a string. Re-add it as a remote source |
+| `<file> does not match the schema: at '<path>': ...` | Fix the value at that path. If Claude Code accepts it, the embedded schema is out of date |
 | `expected skill directory skills/<file>` | Move loose files out of `skills/` |
 | `openat skills/<x>/SKILL.md: no such file or directory` | Add `SKILL.md` or remove the folder |
 | `skills/<x>/SKILL.md: missing YAML frontmatter` | The file must start with `---` and close it with `---`. A byte-order mark also triggers this |
@@ -141,7 +145,7 @@ Success and warnings are on stderr.
 | `plugin "X" is not registered` | Check the `name` in the catalog |
 | `deletion requires source ./plugins/X` | `--delete` does not apply to remote or non-standard paths. Omit it |
 | `plugin identity mismatch`, `shared plugin directory` | `--delete` refused. Fix the manifest name or the overlapping entry |
-| `unregistered but deletion failed: ...` | The entry is **already gone**. Fix the cause, such as permissions, then remove the directory yourself after checking it |
+| `unregistered but deletion failed, remove plugins/X by hand: ...` | The entry is **already gone**. Fix the cause, such as permissions, then remove the directory yourself after checking it |
 | `<path> already exists` | Initializers do not overwrite |
 | `use --with to select components` | Write `--with skills,agents` |
 | `required flag(s) "owner" not set` | Add `--owner` |
@@ -159,15 +163,13 @@ Success and warnings are on stderr.
 
 **"`validate` shows one error, then another after I fix it."** Catalog errors stop at the first. Plugin errors are collected across plugins, one per plugin.
 
-**"`claude plugin validate` accepts it and this CLI does not."** The CLI requires a `plugins/` directory and a `plugin.json` for each local plugin, even with `strict: false`.
-
 ## What it does not do
 
 - Fetch, install, update or run plugins, or touch your Claude settings.
 - Check that a remote source exists or that a digest matches.
-- Validate agent, command or output-style files, or hook and server schemas.
-- Lock the catalog, or commit or tag anything.
+- Validate output-style files or skill frontmatter against a schema, or flag unknown manifest keys.
+- Commit or tag anything.
 
 ## Verified
 
-The build, create, check and Claude validation steps were run in a temporary copy of the source on macOS. The remote, removal and failure cases were run against the binary, mostly with the `.agent-plugin` layout. No remote source was contacted. The `duplicate plugin source` message and the `version` form of the drift warning were read from the source, not triggered.
+The build, create, check and Claude validation steps were run in a temporary copy of the source on macOS. The remote, removal and failure cases were run against version 0.2.0, mostly with its former `.agent-plugin` layout. Messages added since come from the source and its tests. No remote source was contacted. The `duplicate plugin source` message and the `version` form of the drift warning were read from the source, not triggered.

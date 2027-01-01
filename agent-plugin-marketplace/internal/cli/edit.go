@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Keep extension fields and full JSON number precision when editing manifests.
@@ -18,29 +18,16 @@ type object = map[string]any
 
 func str(m object, key string) string { s, _ := m[key].(string); return s }
 
-func read(r *os.Root, path string) (object, error) {
-	data, err := r.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	var m object
-	if err := dec.Decode(&m); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if m == nil || dec.Decode(new(any)) != io.EOF {
-		return nil, fmt.Errorf("%s: expected one JSON object", path)
-	}
-	return m, nil
-}
-
 // Publish complete files only. Hard-link creation cannot overwrite a concurrent init.
-func save(r *os.Root, path string, m object, create bool) error {
-	data, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
+func save(r *os.Root, path string, m object, create bool, order keyOrder) error {
+	var compact, data bytes.Buffer
+	if err := encode(&compact, m, order); err != nil {
 		return err
 	}
+	if err := json.Indent(&data, compact.Bytes(), "", "  "); err != nil {
+		return err
+	}
+	data.WriteByte('\n')
 	mode := fs.FileMode(0644)
 	if !create {
 		info, err := r.Lstat(path)
@@ -58,7 +45,10 @@ func save(r *os.Root, path string, m object, create bool) error {
 		return err
 	}
 	defer r.Remove(tmp)
-	_, err = f.Write(append(data, '\n'))
+	_, err = f.Write(data.Bytes())
+	if err == nil && !create {
+		err = f.Chmod(mode) // The umask may have narrowed it.
+	}
 	closeErr := f.Close()
 	if err != nil {
 		return err
@@ -70,6 +60,51 @@ func save(r *os.Root, path string, m object, create bool) error {
 		return r.Link(tmp, path)
 	}
 	return r.Rename(tmp, path)
+}
+
+// lock serialises catalog updates between processes. If the lock cannot be
+// created for another reason, reading or writing the catalog reports it.
+func lock(r *os.Root, path string) (func(), error) {
+	name := path + ".lock"
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		f, err := r.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		if err == nil {
+			_ = f.Close()
+			return func() { _ = r.Remove(name) }, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return func() {}, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("%s exists: another run is writing, or delete it if none is", name)
+		}
+	}
+}
+
+// catalog reads the marketplace for an update, holding the lock unless it is a dry run.
+func (o *options) catalog(r *os.Root) (object, keyOrder, func(), error) {
+	unlock := func() {}
+	if !o.dry {
+		var err error
+		if unlock, err = lock(r, o.market()); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	m, order, err := readOrdered(r, o.market())
+	if err == nil {
+		var info fs.FileInfo
+		if info, err = r.Lstat(o.market()); err == nil && !info.Mode().IsRegular() {
+			err = fmt.Errorf("%s must be a regular file", o.market())
+		}
+	}
+	if err == nil {
+		err = header(m)
+	}
+	if err != nil {
+		unlock()
+		return nil, nil, nil, err
+	}
+	return m, order, unlock, nil
 }
 
 func (o *options) metadata() object {
@@ -169,7 +204,7 @@ func (o *options) initMarket(path string) error {
 	} else if !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	return save(r, o.market(), m, true)
+	return save(r, o.market(), m, true, nil)
 }
 
 func (o *options) initPlugin(name string) error {
@@ -231,13 +266,13 @@ func (o *options) initPlugin(name string) error {
 		}
 	}
 	for file, m := range files {
-		if err := save(r, file, m, true); err != nil {
+		if err := save(r, file, m, true, nil); err != nil {
 			return err
 		}
 	}
 	m := o.metadata()
 	m["name"] = name
-	return save(r, o.manifest(), m, true)
+	return save(r, o.manifest(), m, true, nil)
 }
 
 func (o *options) register(path string) error {
@@ -246,13 +281,11 @@ func (o *options) register(path string) error {
 		return err
 	}
 	defer r.Close()
-	m, err := read(r, o.market())
+	m, order, unlock, err := o.catalog(r)
 	if err != nil {
 		return err
 	}
-	if err := header(m); err != nil {
-		return err
-	}
+	defer unlock()
 	entry, err := o.entry(r, path)
 	if err != nil {
 		return err
@@ -264,7 +297,7 @@ func (o *options) register(path string) error {
 	if o.dry {
 		return nil
 	}
-	return save(r, o.market(), m, false)
+	return save(r, o.market(), m, false, order)
 }
 
 func (o *options) remove(name string) error {
@@ -273,13 +306,11 @@ func (o *options) remove(name string) error {
 		return err
 	}
 	defer r.Close()
-	m, err := read(r, o.market())
+	m, order, unlock, err := o.catalog(r)
 	if err != nil {
 		return err
 	}
-	if err := header(m); err != nil {
-		return err
-	}
+	defer unlock()
 	entries := m["plugins"].([]any)
 	for i, v := range entries {
 		e := v.(object)
@@ -314,12 +345,12 @@ func (o *options) remove(name string) error {
 			return nil
 		}
 		m["plugins"] = append(entries[:i], entries[i+1:]...)
-		if err := save(r, o.market(), m, false); err != nil {
+		if err := save(r, o.market(), m, false, order); err != nil {
 			return err
 		}
 		if o.del {
 			if err := r.RemoveAll(path); err != nil {
-				return fmt.Errorf("unregistered but deletion failed: %w", err)
+				return fmt.Errorf("unregistered but deletion failed, remove %s by hand: %w", path, err)
 			}
 		}
 		return nil
@@ -349,7 +380,7 @@ func (o *options) entry(r *os.Root, path string) (object, error) {
 	if !filepath.IsLocal(rel) || rel == "." {
 		return nil, fmt.Errorf("plugin must be inside the marketplace")
 	}
-	p, err := o.inspect(r, rel)
+	p, err := o.inspect(r, rel, nil)
 	if err != nil {
 		return nil, err
 	}
