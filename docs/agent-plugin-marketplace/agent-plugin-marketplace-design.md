@@ -139,5 +139,3 @@ Use this CLI to edit the catalog, and `claude plugin validate` as a second check
 Verified on macOS arm64 with Go 1.27.5: build, tests, vet, and the behaviours above by running the binary in temporary directories, except where marked. Internals such as the write method were read from the source.
 
 Not covered: Linux, Windows, Go 1.25.0, a run of the CI workflow, and any remote source (nothing was fetched).
-
-_Created using Anthropic Claude._
