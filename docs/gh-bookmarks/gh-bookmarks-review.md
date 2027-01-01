@@ -3,8 +3,9 @@
 Functional defects in `gh-bookmarks`, with evidence and a fix order.
 See also: [design](gh-bookmarks-design.md), [how-to](gh-bookmarks-howto.md), [source](../../gh-bookmarks/).
 
-> **Status (updated 2026-12-31): all ten findings are addressed** by a rewrite. They were checked with local tests and stand-ins, not against real
-> GitHub, Keychain or Linux keyring. See [Verified after the fix](#verified-after-the-fix). The
+> **Status (updated 2026-12-31): all ten findings are addressed** in the current code, which makes
+> every request with `gh api` and no longer handles a token. This was checked with local tests and a
+> fake `gh`, not against real GitHub. See [Verified after the fix](#verified-after-the-fix). The
 > findings below describe commit `83aafd5`, not the current code.
 
 Written 2026-12-31 against commit `83aafd5`. The tool was not run and not built. This is not a
@@ -14,15 +15,15 @@ security review.
 
 | ID | Severity | Finding | Evidence | Fix |
 |---|---|---|---|---|
-| H1 | High | Only public repositories are listed for the owner | Source and GitHub documentation | `/user/repos` for you, `/orgs/{org}/repos` for organizations. Other users stay public only |
-| H2 | High | A bad token is stored and cannot be replaced from the tool | Source | Token checked before it is stored; new prompt on 401; `-reset-token` |
-| M1 | Medium | Any token read error leads to a prompt and an overwrite | Source | Prompts only when no token is stored; other read errors end the run |
-| M2 | Medium | A failed username lookup silently changes what is exported | Source | A failed username lookup ends the run |
+| H1 | High | Only public repositories are listed for the owner | Source and GitHub documentation | `user/repos` for you, `orgs/{org}/repos` for organizations. Other users stay public only |
+| H2 | High | A bad token is stored and cannot be replaced from the tool | Source | Token handling removed; `gh` owns sign-in |
+| M1 | Medium | Any token read error leads to a prompt and an overwrite | Source | Token handling removed |
+| M2 | Medium | A failed username lookup silently changes what is exported | Source | A failed lookup ends the run |
 | M3 | Medium | A failed write exits 0 | Stubbed run | Exit 1; the file is replaced in one step, so an older one survives |
 | M4 | Medium | Owned and starred repositories are duplicated | Source and stubbed run | Each full name kept once |
-| L1 | Low | Flags are treated as owner names | Source | Parsed with `flag` first; extra arguments are an error |
-| L2 | Low | Unsupported builds fail without a useful message | Source | Explicit unsupported-platform error; store errors are shown; no cgo needed |
-| L3 | Low | No request timeout or retry | Source | `-timeout` per request, default 30s. No retry |
+| L1 | Low | Flags are treated as owner names | Source | Parsed with `flag`; extra arguments are an error |
+| L2 | Low | Unsupported builds fail without a useful message | Source | Token handling removed, with all platform-specific code |
+| L3 | Low | No request timeout or retry | Source | `-timeout` limits the whole run, default 5m. No retry in the tool |
 | L4 | Low | No tests, CI or usage instructions | Repository listing | Tests, `Makefile`, usage in the README, new CI workflow (not yet run) |
 
 "Stubbed run" means a copy of `bookmarks.go` compiled with a stand-in repository type. It shows how
@@ -128,31 +129,22 @@ Run on 2026-12-31, on macOS with Go 1.27.5.
 | Check | Result | Covers |
 |---|---|---|
 | `make build` | Passed | Build |
-| `CGO_ENABLED=0 go build` | Passed | L2 |
-| `make test`: `go test` on macOS, `go vet` for `darwin` and `linux` | Passed | All tests below |
-| `go vet` for `windows/amd64` | Passed | L2, compile only |
-| `TestOwnerEndpoint`, `TestRunWritesOwnAndStarred` (fake GitHub) | Passed | H1, M4, pagination, file mode 0600 |
-| `TestTokens` (fake GitHub, in-memory store) | Passed | H2, M1 |
-| `TestKeychainStore`, `TestKeychainErrors` (stand-in for `security`) | Passed | M1, token not in arguments |
-| `TestWriteError`, `TestFailureLeavesOldFile` | Passed | M3 |
-| `TestUserLookupFailure` (fake GitHub) | Passed | M2, no file written |
-| `TestTimeout` | Passed | L3 |
+| `make test`: `go test` on macOS, `go vet` for `darwin`, `linux` and `windows` | Passed | All tests below |
+| `TestOwnerEndpoint` | Passed | H1 |
+| `TestRunWritesOwnAndStarred` | Passed | M4, page merging, file mode 0600 |
+| `TestFailureLeavesOldFile` | Passed | M2, M3 |
+| `TestWriteError` | Passed | M3 |
+| `TestRunGH` (stand-in `gh` script) | Passed | L3, missing `gh`, error text |
 | `TestParseArgs`, `TestEscaping` | Passed | L1, escaping |
-| `gh-bookmarks --help`; two arguments, unknown flag, bad owner, zero timeout | Exit 0; exit 2 each | L1 |
-| `security find-generic-password` for a nonexistent item | Exit 44 | The "no token" case on macOS |
-| `actionlint` on the workflows | Passed | L4 |
+| `gh-bookmarks --help`; two arguments, unknown flag, `-reset-token`, bad owner, zero timeout | Exit 0; exit 2 each | L1 |
+| `go list -m all` | Only the module itself | H2, M1, L2: no keyring library |
+| `gofmt -l` and `actionlint` | Passed | L4 |
 
-M2 is covered by `TestUserLookupFailure`.
+H2, M1 and L2 are addressed because the code they describe no longer exists. That was checked by
+reading the source.
 
-**Not covered:** any real GitHub request, including the token permissions; real Keychain read or
-write, including `security -i`; the Linux keyring test, which was only vetted; CI itself; upgrading
-with a token stored by the old version; browser import; and `govulncheck`.
-
-### Trade-off introduced by the fix
-
-On macOS the token is now stored with `/usr/bin/security`, so other programs running as the same user
-can read it with that command without a prompt. See the
-[design](gh-bookmarks-design.md#the-macos-trade-off).
+**Not covered:** any real `gh api` call; the minimum `gh` version that has `--slurp` (only the help of
+2.108.0 was read); CI itself; running on Linux or Windows; browser import; and `govulncheck`.
 
 Keep this on internal versions until a human has reviewed and verified it.
 

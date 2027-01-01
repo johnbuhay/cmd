@@ -6,92 +6,42 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
-const goodToken = "good_token"
-
-type memStore struct {
-	token            string
-	loadErr, saveErr error
-	saved            []string
-}
-
-func (m *memStore) Load() (string, error) {
-	if m.loadErr != nil {
-		return "", m.loadErr
-	}
-	if m.token == "" {
-		return "", errNoToken
-	}
-	return m.token, nil
-}
-
-func (m *memStore) Save(t string) error {
-	if m.saveErr != nil {
-		return m.saveErr
-	}
-	m.token = t
-	m.saved = append(m.saved, t)
-	return nil
-}
-
-func typed(token string) promptFunc { return func() (string, error) { return token, nil } }
-
-func noPrompt(t *testing.T) promptFunc {
-	return func() (string, error) {
-		t.Error("prompted for a token")
-		return "", errors.New("unexpected prompt")
-	}
-}
-
 func repoJSON(owner, name string) string {
 	return fmt.Sprintf(`{"full_name":"%s/%s","html_url":"https://github.com/%[1]s/%[2]s","owner":{"html_url":"https://github.com/%[1]s"}}`, owner, name)
 }
 
-// fakeGitHub serves responses by path and records the requests that arrive.
-func fakeGitHub(t *testing.T, routes map[string]string) (*httptest.Server, *[]string) {
-	t.Helper()
-	var seen []string
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen = append(seen, r.URL.RequestURI())
-		if r.Header.Get("Authorization") != "Bearer "+goodToken {
-			w.WriteHeader(http.StatusUnauthorized)
-			fmt.Fprint(w, `{"message":"Bad credentials"}`)
-			return
-		}
-		key := r.URL.Path
-		if p := r.URL.Query().Get("page"); p != "" {
-			key += "#" + p
-		}
-		body, ok := routes[key]
+// fakeGH replies by endpoint, the last argument, and records each call. An
+// endpoint with no reply fails.
+func fakeGH(replies map[string]string) (ghFunc, *[]string) {
+	var calls []string
+	return func(_ context.Context, args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		reply, ok := replies[args[len(args)-1]]
 		if !ok {
-			w.WriteHeader(http.StatusNotFound)
-			fmt.Fprint(w, `{"message":"Not Found"}`)
-			return
+			return nil, errors.New("gh: Not Found (HTTP 404)")
 		}
-		if _, more := routes[r.URL.Path+"#2"]; more && r.URL.Query().Get("page") == "" {
-			w.Header().Set("Link", fmt.Sprintf(`<%s%s?page=2>; rel="next"`, srv.URL, r.URL.Path))
-		}
-		fmt.Fprint(w, body)
-	}))
-	t.Cleanup(srv.Close)
-	return srv, &seen
+		return []byte(reply), nil
+	}, &calls
 }
 
-func routes() map[string]string {
+const (
+	ownEndpoint     = "user/repos?affiliation=owner&per_page=100"
+	starredEndpoint = "user/starred?per_page=100"
+)
+
+func replies() map[string]string {
 	return map[string]string{
-		"/user":         `{"login":"me"}`,
-		"/user/repos":   "[" + repoJSON("me", "private") + "]",
-		"/user/repos#2": "[" + repoJSON("me", "second-page") + "]",
-		"/user/starred": "[" + repoJSON("me", "private") + "," + repoJSON("them", "starred") + "]",
+		"user":          `{"login":"me"}`,
+		ownEndpoint:     "[[" + repoJSON("me", "private") + "],[" + repoJSON("me", "second-page") + "]]",
+		starredEndpoint: "[[" + repoJSON("me", "private") + "," + repoJSON("them", "starred") + "]]",
 	}
 }
 
@@ -100,9 +50,9 @@ func opts(t *testing.T, owner string) options {
 }
 
 func TestRunWritesOwnAndStarred(t *testing.T) {
-	srv, seen := fakeGitHub(t, routes())
+	gh, calls := fakeGH(replies())
 	o := opts(t, "")
-	if err := run(context.Background(), o, &memStore{token: goodToken}, noPrompt(t), srv.URL, io.Discard); err != nil {
+	if err := run(context.Background(), o, gh, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(o.output)
@@ -118,90 +68,92 @@ func TestRunWritesOwnAndStarred(t *testing.T) {
 	if n := strings.Count(got, ">me/private</A>"); n != 1 {
 		t.Errorf("me/private appears %d times, want 1", n)
 	}
-	if !strings.Contains(strings.Join(*seen, " "), "/user/repos?affiliation=owner&per_page=100") {
-		t.Errorf("owned repositories not requested from /user/repos: %v", *seen)
+	want := "api --hostname github.com --paginate --slurp " + ownEndpoint
+	if (*calls)[0] != want {
+		t.Errorf("first call = %q, want %q", (*calls)[0], want)
 	}
 	info, err := os.Stat(o.output)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v, want -rw-------", info.Mode().Perm())
 	}
 }
 
 func TestOwnerEndpoint(t *testing.T) {
 	for _, tc := range []struct{ owner, account, want string }{
-		{"ME", "", "/user/repos"},
-		{"acme", `{"type":"Organization"}`, "/orgs/acme/repos"},
-		{"them", `{"type":"User"}`, "/users/them/repos"},
+		{"ME", "", ownEndpoint},
+		{"acme", `{"type":"Organization"}`, "orgs/acme/repos?per_page=100"},
+		{"them", `{"type":"User"}`, "users/them/repos?per_page=100"},
 	} {
-		r := routes()
+		r := replies()
 		if tc.account != "" {
-			r["/users/"+tc.owner] = tc.account
-			r[tc.want] = "[]"
+			r["users/"+tc.owner] = tc.account
+			r[tc.want] = "[[]]"
 		}
-		srv, seen := fakeGitHub(t, r)
-		if err := run(context.Background(), opts(t, tc.owner), &memStore{token: goodToken}, noPrompt(t), srv.URL, io.Discard); err != nil {
+		gh, calls := fakeGH(r)
+		if err := run(context.Background(), opts(t, tc.owner), gh, io.Discard); err != nil {
 			t.Fatalf("%s: %v", tc.owner, err)
 		}
-		if !strings.Contains(strings.Join(*seen, " "), tc.want+"?") {
-			t.Errorf("%s: requests %v, want %s", tc.owner, *seen, tc.want)
+		if !strings.Contains(strings.Join(*calls, "\n"), "--slurp "+tc.want) {
+			t.Errorf("%s: calls %q, want %s", tc.owner, *calls, tc.want)
 		}
 	}
 }
 
-func TestTokens(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		store   *memStore
-		prompt  string // "" means no prompt is allowed
-		reset   bool
-		wantErr string
-		want    string // stored token afterwards
-	}{
-		{name: "first run", store: &memStore{}, prompt: " " + goodToken + "\n", want: goodToken},
-		{name: "rejected stored token is replaced", store: &memStore{token: "old"}, prompt: goodToken, want: goodToken},
-		{name: "reset", store: &memStore{token: "old"}, prompt: goodToken, reset: true, want: goodToken},
-		{name: "bad typed token", store: &memStore{token: "old"}, prompt: "bad", reset: true, wantErr: "nothing was stored", want: "old"},
-		{name: "blank typed token", store: &memStore{}, prompt: "  ", wantErr: "nothing was stored"},
-		{name: "quote in token", store: &memStore{}, prompt: `a" -A`, wantErr: "nothing was stored"},
-		{name: "unreadable store", store: &memStore{token: "old", loadErr: errors.New("locked")}, wantErr: "locked", want: "old"},
-		{name: "save fails", store: &memStore{saveErr: errors.New("denied")}, prompt: goodToken, wantErr: "denied"},
+// A failed request must stop the run and leave any older file as it was.
+func TestFailureLeavesOldFile(t *testing.T) {
+	for _, tc := range []struct{ owner, missing string }{
+		{"", ownEndpoint},
+		{"", starredEndpoint},
+		{"acme", "user"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			srv, _ := fakeGitHub(t, routes())
-			prompt := noPrompt(t)
-			if tc.prompt != "" {
-				prompt = typed(tc.prompt)
-			}
-			_, err := authenticate(context.Background(), &client{base: srv.URL, http: srv.Client()}, tc.store, prompt, tc.reset, io.Discard)
-			if tc.wantErr == "" && err != nil {
-				t.Fatal(err)
-			}
-			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
-				t.Fatalf("error = %v, want %q", err, tc.wantErr)
-			}
-			if tc.store.token != tc.want {
-				t.Errorf("stored %q, want %q", tc.store.token, tc.want)
-			}
-		})
+		r := replies()
+		delete(r, tc.missing)
+		gh, _ := fakeGH(r)
+		o := opts(t, tc.owner)
+		if err := os.WriteFile(o.output, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(context.Background(), o, gh, io.Discard); err == nil {
+			t.Fatalf("without %s: no error", tc.missing)
+		}
+		if b, _ := os.ReadFile(o.output); string(b) != "old" {
+			t.Errorf("without %s: file = %q, want it unchanged", tc.missing, b)
+		}
 	}
 }
 
-func TestFailureLeavesOldFile(t *testing.T) {
-	r := routes()
-	delete(r, "/user/starred")
-	srv, _ := fakeGitHub(t, r)
-	o := opts(t, "")
-	if err := os.WriteFile(o.output, []byte("old"), 0o600); err != nil {
-		t.Fatal(err)
+// Runs a stand-in gh from PATH, to check what runGH reports.
+func TestRunGH(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a shell script")
 	}
-	if err := run(context.Background(), o, &memStore{token: goodToken}, noPrompt(t), srv.URL, io.Discard); err == nil {
-		t.Fatal("no error")
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	ctx := context.Background()
+	if _, err := runGH(ctx, "api"); err == nil || !strings.Contains(err.Error(), "not installed") {
+		t.Errorf("without gh: %v", err)
 	}
-	if b, _ := os.ReadFile(o.output); string(b) != "old" {
-		t.Errorf("file = %q, want it unchanged", b)
+	script := func(body string) {
+		if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script(`echo "[$1]"`)
+	if out, err := runGH(ctx, "api"); err != nil || string(out) != "[api]\n" {
+		t.Errorf("success: %q, %v", out, err)
+	}
+	script("echo 'run gh auth login' >&2; exit 4")
+	if _, err := runGH(ctx, "api"); err == nil || !strings.Contains(err.Error(), "run gh auth login") {
+		t.Errorf("failure: %v", err)
+	}
+	script("exec /bin/sleep 5")
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := runGH(short, "api"); err == nil || !strings.Contains(err.Error(), "in time") {
+		t.Errorf("timeout: %v", err)
 	}
 }
 
@@ -218,29 +170,6 @@ func TestWriteError(t *testing.T) {
 	}
 }
 
-func TestNextPageElsewhereIsRefused(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Link", `<https://example.com/next>; rel="next"`)
-		fmt.Fprint(w, "[]")
-	}))
-	defer srv.Close()
-	c := &client{base: srv.URL, http: srv.Client()}
-	if _, err := c.starredRepos(context.Background()); err == nil || !strings.Contains(err.Error(), "refusing") {
-		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestTimeout(t *testing.T) {
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
-	defer srv.Close()
-	defer close(release)
-	c := &client{base: srv.URL, http: &http.Client{Timeout: 20 * time.Millisecond}}
-	if _, err := c.login(context.Background()); err == nil {
-		t.Fatal("no error")
-	}
-}
-
 func TestEscaping(t *testing.T) {
 	r := repo{FullName: "<script>", HTMLURL: "javascript:alert(1)"}
 	got, err := renderBookmarks([]repo{r})
@@ -253,8 +182,8 @@ func TestEscaping(t *testing.T) {
 }
 
 func TestParseArgs(t *testing.T) {
-	o, err := parseArgs([]string{"-o", "x.html", "-reset-token", "acme"}, io.Discard)
-	if err != nil || o.owner != "acme" || o.output != "x.html" || !o.resetToken {
+	o, err := parseArgs([]string{"-o", "x.html", "acme"}, io.Discard)
+	if err != nil || o.owner != "acme" || o.output != "x.html" {
 		t.Errorf("got %+v, %v", o, err)
 	}
 	if _, err := parseArgs([]string{"--help"}, io.Discard); !errors.Is(err, flag.ErrHelp) {
@@ -264,25 +193,5 @@ func TestParseArgs(t *testing.T) {
 		if _, err := parseArgs(args, io.Discard); err == nil {
 			t.Errorf("%q: no error", args)
 		}
-	}
-}
-
-// A failing user lookup must stop the run, not change what is listed.
-func TestUserLookupFailure(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("X-RateLimit-Remaining", "0")
-		w.Header().Set("X-RateLimit-Reset", "0")
-		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprint(w, `{"message":"API rate limit exceeded"}`)
-	}))
-	defer srv.Close()
-	o := opts(t, "")
-	store := &memStore{token: goodToken}
-	err := run(context.Background(), o, store, noPrompt(t), srv.URL, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "rate limit resets at") {
-		t.Fatalf("error = %v", err)
-	}
-	if _, err := os.Stat(o.output); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a file was written: %v", err)
 	}
 }

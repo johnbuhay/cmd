@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: gh-bookmarks/go.mod
-          cache-dependency-path: gh-bookmarks/go.sum
+          cache: false # no dependencies
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
       - name: Test and vet

@@ -7,32 +7,32 @@ Keep this on internal versions until a human has reviewed and verified it.
 
 _Created using Anthropic Claude._
 
-Updated 2026-12-31. The tool has not yet been run against real GitHub, a real Keychain or a real
-Linux keyring.
+Updated 2026-12-31. The tool has not yet made a real GitHub request; it was tested with a fake `gh`.
 
 ## The one thing to know
 
-You get the repositories of one owner (you, by default) plus everything you have starred, as far as
-your token can see them. The token is checked with GitHub, then stored and reused.
+The tool runs `gh api`, so it sees what your GitHub CLI sign-in sees. You get the repositories of one
+owner (you, by default) plus everything that account has starred.
 
-## Build
+## Set up
 
-macOS or Linux, with Go 1.26 or later. From a clone of this repository:
+You need Go 1.26 or later to build, and the [GitHub CLI](https://cli.github.com) to run. From a clone
+of this repository:
+
+```sh
+gh auth login
+```
 
 ```sh
 cd gh-bookmarks
 make build
 ```
 
-## Create a token
+`gh` keeps the credentials. Its help says it uses the system credential store, and falls back to a
+plain text file if none is usable. `gh auth status` shows which one you have.
 
-| Token type | Needed for private repositories |
-|---|---|
-| Classic | The `repo` scope, which also grants write access |
-| Fine-grained | Read-only "Metadata" repository permission and read-only "Starring" user permission |
-
-These permissions have not been tried with this tool, and GitHub's documentation confirms them only
-in part.
+If you sign in with `gh auth login --with-token`, the help lists `repo`, `read:org` and `gist` as the
+minimum scopes for a classic token. For a fine-grained token it advises setting `GH_TOKEN` instead.
 
 ## Run
 
@@ -57,58 +57,33 @@ bin/gh-bookmarks -o <file> <owner>
 | Flag | What it does |
 |---|---|
 | `-o <file>` | Writes to `<file>` instead of `bookmarks.html`, replacing it |
-| `-reset-token` | Asks for a new token and replaces the stored one |
-| `-timeout <duration>` | Limit for each GitHub request, such as `2m`. Default `30s` |
+| `-timeout <duration>` | Limit for the whole run, such as `10m`. Default `5m` |
 | `--help` | Prints usage |
 
-The file can name private repositories, and only you can read it (mode 0600). Git ignores
-`bookmarks.html` in this repository, but not other names you pass to `-o`.
+Do not set a very short `-timeout`. The tool stops `gh` at the deadline, and `gh` warns that stopping
+it during a token refresh can lose your sign-in.
+
+The file can name private repositories. On macOS and Linux only you can read it (mode 0600). Git
+ignores `bookmarks.html` in this repository, but not other names you pass to `-o`.
 
 ## What to expect
 
-1. **First run:** `No GitHub token is stored.`, then `Enter your GitHub access token:`. Paste it and
-   press Enter. Nothing is echoed. A token that GitHub rejects is not stored.
-2. **Success:** `Wrote <n> repositories to <file>`.
-3. **Import:** use your browser's bookmark import for HTML files. Folders are named
+1. **Success:** `Wrote <n> repositories to <file>`. There is no prompt and no progress output.
+2. **Import:** use your browser's bookmark import for HTML files. Folders are named
    `github.com/<owner>`. Importing again will probably add a second copy rather than update the first
    (unverified).
 
-### First run after upgrading from the old version
+## If you used an earlier version
 
-Neither case has been tried.
-
-- **Linux:** expect to be asked for the token once. The key has a new name.
-- **macOS:** the old stored token should be found. macOS may ask whether `security` may read it.
-  Choosing to always allow it should stop further prompts. If you deny it, the run fails with
-  `reading the stored token`.
-
-## Replace or remove the stored token
-
-Replace it:
-
-```sh
-bin/gh-bookmarks -reset-token
-```
-
-Remove it. These commands are unverified.
-
-macOS:
+Earlier versions stored a token themselves. This one does not use it. On macOS, remove the old
+Keychain item (unverified):
 
 ```sh
 security delete-generic-password -s github.com -a token
 ```
 
-Linux:
-
-```sh
-keyctl unlink "$(keyctl search @s user gh-bookmarks:token)" @s
-```
-
-If you removed the token with the commands in an earlier version of this page, note that the Linux
-key has a different name now.
-
-**On macOS**, other programs running as you can read the stored token with the `security` command,
-without a prompt. Use a token with no more access than you need.
+Removing the item does not revoke the token. If you no longer need it, revoke it on GitHub.
+`-reset-token` no longer exists.
 
 ## Messages
 
@@ -116,31 +91,18 @@ without a prompt. Use a token with no more access than you need.
 
 | Message | What it means | Exit |
 |---|---|---|
-| `No GitHub token is stored.` | Normal on a first run, or after a Linux session ends | waits |
-| `Enter your GitHub access token:` | Paste a token | waits |
-| `GitHub rejected the stored token.` | It got a 401. Enter a new one | waits |
 | `Wrote <n> repositories to <file>` | Success | 0 |
-| `reading the token: a token is needed and standard input is not a terminal...` | Cron, CI or a pipe. Run interactively once | 1 |
-| `that is empty or not a GitHub token; nothing was stored` | Check what you pasted | 1 |
-| `checking the token (nothing was stored): ...` | GitHub did not accept the new token, or could not be reached | 1 |
-| `reading the stored token: ...` | The Keychain or keyring could not be read. The token was not changed | 1 |
-| `storing the token: ...` | The Keychain or keyring did not keep it | 1 |
-| `unsupported platform <os>: ...` | Only macOS and Linux work | 1 |
-| `listing repositories: GitHub returned <status> for <path>: <reason>` | The owner's list failed. See the status below | 1 |
-| `listing starred repositories: GitHub returned <status> for <path>: <reason>` | The starred list failed | 1 |
-| `GitHub returned <status> for /user: <reason>` | The stored token could not be checked | 1 |
-| `... Client.Timeout exceeded ...` | A request took too long. Try `-timeout 2m` | 1 |
-| `... refusing next page outside ...` | GitHub's paging link pointed to another address | 1 |
-| `... decoding <path>: ...` | The response was not the expected JSON | 1 |
+| `the GitHub CLI (gh) is not installed: ...` | Install `gh`, or put it on `PATH`. The text follows `listing repositories:` | 1 |
+| `listing repositories: gh api ...: exit status <n>: <text from gh>` | The owner's list failed. Read the text from `gh` | 1 |
+| `listing starred repositories: gh api ...` | The starred list failed | 1 |
+| `... gh did not finish in time (see -timeout): ...` | The run reached its deadline. Try `-timeout 10m` | 1 |
+| `... decoding the reply from gh: ...` | The reply was not the expected JSON | 1 |
 | `writing <file>: ...` | No new file; an older one is unchanged | 1 |
 | `building the bookmarks: ...` | The file could not be generated | 1 |
 | `unexpected arguments [...]: give one owner, with flags before it` | Too many arguments, or a flag after the owner | 2 |
-| `flag provided but not defined: <flag>` | Unknown flag. Run `gh-bookmarks --help` | 2 |
+| `flag provided but not defined: <flag>` | Unknown flag. Run `--help` | 2 |
 | `invalid owner name "<name>"` | Give a user or organization name, not a URL or path | 2 |
 | `-o needs a file name`, `-timeout must be positive` | Fix the flag value | 2 |
-
-For `<status>`: 403 is often a rate limit or a missing permission, so read `<reason>`. For a rate limit the reset time
-is shown. 404 is usually a mistyped owner, or one your token cannot see.
 
 ## Exit codes
 
@@ -148,35 +110,38 @@ is shown. 404 is usually a mistyped owner, or one your token cannot see.
 |---|---|
 | 0 | Import the file |
 | 1 | Find the message above. No new file was written |
-| 2 | Fix the command line. `--help` lists the flags |
+| 2 | Fix the command line |
+
+`gh` has its own exit status, shown inside the message. `gh help exit-codes` explains it.
 
 ## Common problems
 
+**It fails and mentions `gh auth login`.**
+You are not signed in, or the token is no longer accepted. Check with `gh auth status`, then sign in.
+
+**It uses the wrong account or token.**
+`GH_TOKEN` or `GITHUB_TOKEN` in your environment overrides the stored login. Otherwise `gh` uses the
+active account; see `gh auth status`.
+
+**It fails with `unknown flag: --slurp`.**
+Your `gh` is probably too old. Upgrade it. The minimum version is not known.
+
 **My private repositories are missing.**
-Check the token's permissions, and for a fine-grained token, which repositories it covers. For
-another user, only public repositories are listed. Your starred private repositories appear only if
-the token can see them. The old behaviour is described in
+Check what your sign-in or token can access. For another user, only public repositories are listed.
+The old behaviour is described in
 [H1](gh-bookmarks-review.md#h1-only-public-repositories-are-listed-for-the-owner).
 
 **An organization's private repositories are missing.**
-Only those your token can see are included.
+Only those your credentials can see are included. The organization may also require you to authorize
+the sign-in (unverified).
 
-**It asks for the token again (Linux).**
-The session keyring ends with the session. A new login or a reboot means a new prompt, and a
-different terminal session may not see the token (unverified).
-
-**I want a different token but it never asks.**
-Use `-reset-token`.
-
-**It seems to hang.**
-Look for a macOS permission window. Each GitHub request times out after `-timeout`, but a large list
-needs many requests.
+**It fails with 404 for an owner.**
+Usually a mistyped name.
 
 ## What it does not do
 
+- Sign you in, or store or read a token.
 - Change your browser's bookmarks. You import the file yourself.
 - Update or remove bookmarks you imported earlier.
 - List another user's private repositories.
-- Retry a failed request.
 - Work with a GitHub host other than `github.com`.
-- Run unattended before a token has been stored.

@@ -8,20 +8,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"regexp"
 	"time"
-
-	"golang.org/x/term"
 )
 
 const usage = `Usage: gh-bookmarks [flags] [owner]
 
 Writes a browser bookmarks file listing the repositories of an owner (a user or
-an organization; default: you) and the repositories you have starred. You are
-asked for a GitHub token on first use; it is kept in the macOS Keychain or the
-Linux session keyring.
+an organization; default: you) and the repositories you have starred. Requests
+go through the GitHub CLI, so run "gh auth login" first.
 
 Flags:
 `
@@ -29,10 +25,9 @@ Flags:
 var ownerPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
 
 type options struct {
-	owner      string
-	output     string
-	resetToken bool
-	timeout    time.Duration
+	owner   string
+	output  string
+	timeout time.Duration
 }
 
 func parseArgs(args []string, stderr io.Writer) (options, error) {
@@ -40,8 +35,7 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 	fs := flag.NewFlagSet("gh-bookmarks", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // main reports errors once
 	fs.StringVar(&o.output, "o", "bookmarks.html", "`file` to write")
-	fs.BoolVar(&o.resetToken, "reset-token", false, "ask for a new token and replace the stored one")
-	fs.DurationVar(&o.timeout, "timeout", 30*time.Second, "time limit for each GitHub request")
+	fs.DurationVar(&o.timeout, "timeout", 5*time.Minute, "time limit for the whole run")
 	fs.Usage = func() {}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -68,18 +62,15 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 }
 
 // run does everything after argument parsing.
-func run(ctx context.Context, o options, store tokenStore, prompt promptFunc, baseURL string, log io.Writer) error {
-	client := &client{base: baseURL, http: &http.Client{Timeout: o.timeout}}
+func run(ctx context.Context, o options, gh ghFunc, log io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, o.timeout)
+	defer cancel()
 
-	login, err := authenticate(ctx, client, store, prompt, o.resetToken, log)
-	if err != nil {
-		return err
-	}
-	owned, err := client.ownedRepos(ctx, o.owner, login)
+	owned, err := ownedRepos(ctx, gh, o.owner)
 	if err != nil {
 		return fmt.Errorf("listing repositories: %w", err)
 	}
-	starred, err := client.starredRepos(ctx)
+	starred, err := list(ctx, gh, "user/starred?per_page=100")
 	if err != nil {
 		return fmt.Errorf("listing starred repositories: %w", err)
 	}
@@ -96,18 +87,6 @@ func run(ctx context.Context, o options, store tokenStore, prompt promptFunc, ba
 	return nil
 }
 
-// readToken asks for a token without echoing it.
-func readToken() (string, error) {
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
-		return "", errors.New("a token is needed and standard input is not a terminal: run gh-bookmarks interactively once")
-	}
-	fmt.Fprint(os.Stderr, "Enter your GitHub access token: ")
-	b, err := term.ReadPassword(fd)
-	fmt.Fprintln(os.Stderr)
-	return string(b), err
-}
-
 func main() {
 	o, err := parseArgs(os.Args[1:], os.Stderr)
 	if errors.Is(err, flag.ErrHelp) {
@@ -117,11 +96,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "gh-bookmarks:", err)
 		os.Exit(2)
 	}
-	store, err := newTokenStore()
-	if err == nil {
-		err = run(context.Background(), o, store, readToken, "https://api.github.com", os.Stderr)
-	}
-	if err != nil {
+	if err := run(context.Background(), o, runGH, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "gh-bookmarks:", err)
 		os.Exit(1)
 	}
