@@ -4,6 +4,7 @@ Every tool in this repository gets a directory here.
 
 | Tool | Docs |
 |---|---|
+| agent-plugin-marketplace | [agent-plugin-marketplace/](agent-plugin-marketplace/) |
 | gh-bookmarks | [gh-bookmarks/](gh-bookmarks/) |
 
 ## The document set

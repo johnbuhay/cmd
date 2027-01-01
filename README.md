@@ -6,6 +6,7 @@ My Go toolbox. Each tool has its own directory and Go module.
 
 | Tool | What it does | Docs |
 |---|---|---|
+| [agent-plugin-marketplace](agent-plugin-marketplace/) | Author and validate plugin marketplaces | [docs](docs/agent-plugin-marketplace/) |
 | [gh-bookmarks](gh-bookmarks/) | Import GitHub projects into browser bookmarks | [docs](docs/gh-bookmarks/) |
 
 ## Layout
