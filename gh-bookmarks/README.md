@@ -18,10 +18,10 @@ Then import `bookmarks.html` in your browser's bookmark manager.
 
 ## Credentials
 
-The tool stores and reads no token. It runs `gh api`, and `gh` supplies the
-credentials of your [`gh auth login`](https://cli.github.com/manual/gh_auth_login),
-or of the `GH_TOKEN` or `GITHUB_TOKEN` environment variable if one is set. It can list what those
-credentials can see.
+The tool runs `gh api`, and `gh` supplies the credentials of your
+[`gh auth login`](https://cli.github.com/manual/gh_auth_login), or uses the
+`GH_TOKEN` or `GITHUB_TOKEN` environment variable if one is set. It can list
+what those credentials can see.
 
 `bookmarks.html` can name private repositories. On macOS and Linux it is
 readable only by you.
