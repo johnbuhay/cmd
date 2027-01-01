@@ -36,46 +36,35 @@ func contents(t *testing.T, file string) string {
 }
 
 func TestWorkflow(t *testing.T) {
-	for _, mode := range []string{"agent", "claude"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Chdir(t.TempDir())
-			run := func(want int, args ...string) string {
-				t.Helper()
-				if mode == "claude" {
-					args = append([]string{"--claude"}, args...)
-				}
-				return invoke(t, want, args...)
-			}
-			file := "." + mode + "-plugin/marketplace.json"
-			run(0, "init", "--owner", "Team", "--name", "demo", "--version", "1.0.0")
-			run(1, "init", "--owner", "Team", "--name", "demo")
-			before := contents(t, file)
-			run(0, "plugin-init", "sample", "--with", "skills,agents,commands,hooks,mcp,lsp,output-styles", "--description", "Test")
-			run(1, "plugin-init", "sample")
-			run(0, "plugin-validate", "plugins/sample", "--strict")
-			run(1, "validate", "--strict")
-			run(0, "plugin-add", "plugins/sample", "--dry-run")
-			if contents(t, file) != before {
-				t.Fatal("unexpected registration")
-			}
-			run(0, "plugin-add", "./plugins/sample")
-			run(1, "plugin-add", "plugins/sample")
-			result := run(0, "validate", "--strict", "--json")
-			if !json.Valid([]byte(result)) {
-				t.Fatal(result)
-			}
-			run(0, "plugin-remove", "sample")
-			run(0, "plugin-validate", "plugins/sample")
-			run(0, "plugin-add", "plugins/sample")
-			run(0, "plugin-remove", "sample", "--delete", "--dry-run")
-			run(0, "validate", "--strict")
-			run(0, "plugin-remove", "sample", "--delete")
-			if _, err := os.Stat("plugins/sample"); !os.IsNotExist(err) {
-				t.Fatal("plugin remains")
-			}
-			run(0, "validate", "--strict")
-		})
+	t.Chdir(t.TempDir())
+	file := ".claude-plugin/marketplace.json"
+	invoke(t, 0, "init", "--owner", "Team", "--name", "demo", "--version", "1.0.0")
+	invoke(t, 1, "init", "--owner", "Team", "--name", "demo")
+	before := contents(t, file)
+	invoke(t, 0, "plugin-init", "sample", "--with", "skills,agents,commands,hooks,mcp,lsp,output-styles", "--description", "Test")
+	invoke(t, 1, "plugin-init", "sample")
+	invoke(t, 0, "plugin-validate", "plugins/sample", "--strict")
+	invoke(t, 1, "validate", "--strict")
+	invoke(t, 0, "plugin-add", "plugins/sample", "--dry-run")
+	if contents(t, file) != before {
+		t.Fatal("unexpected registration")
 	}
+	invoke(t, 0, "plugin-add", "./plugins/sample")
+	invoke(t, 1, "plugin-add", "plugins/sample")
+	result := invoke(t, 0, "validate", "--strict", "--json")
+	if !json.Valid([]byte(result)) {
+		t.Fatal(result)
+	}
+	invoke(t, 0, "plugin-remove", "sample")
+	invoke(t, 0, "plugin-validate", "plugins/sample")
+	invoke(t, 0, "plugin-add", "plugins/sample")
+	invoke(t, 0, "plugin-remove", "sample", "--delete", "--dry-run")
+	invoke(t, 0, "validate", "--strict")
+	invoke(t, 0, "plugin-remove", "sample", "--delete")
+	if _, err := os.Stat("plugins/sample"); !os.IsNotExist(err) {
+		t.Fatal("plugin remains")
+	}
+	invoke(t, 0, "validate", "--strict")
 }
 
 func TestSafety(t *testing.T) {
@@ -107,7 +96,7 @@ func TestSafety(t *testing.T) {
 func TestPreserve(t *testing.T) {
 	t.Chdir(t.TempDir())
 	invoke(t, 0, "init", "--name", "demo", "--owner", "Team")
-	file := ".agent-plugin/marketplace.json"
+	file := ".claude-plugin/marketplace.json"
 	write(t, file, `{"name":"demo","owner":{"name":"T"},"x":9007199254740993,"plugins":[{"name":"external","source":{"source":"github","repo":"org/repo"}}]}`)
 	invoke(t, 0, "plugin-init", "sample")
 	invoke(t, 0, "plugin-add", "plugins/sample")
@@ -142,7 +131,7 @@ func TestSkill(t *testing.T) {
 func TestComponents(t *testing.T) {
 	t.Chdir(t.TempDir())
 	invoke(t, 0, "plugin-init", "demo", "--with", "skills", "agents")
-	file := "plugins/demo/.agent-plugin/plugin.json"
+	file := "plugins/demo/.claude-plugin/plugin.json"
 	for _, value := range []string{`"skills":"./missing"`, `"keywords":[1]`, `"author":"me"`, `"agents":"./../outside"`} {
 		write(t, file, `{"name":"demo",`+value+"}")
 		invoke(t, 1, "plugin-validate", "plugins/demo")
@@ -155,11 +144,11 @@ func TestClaudeCompatibility(t *testing.T) {
 		t.Skip("set TEST_CLAUDE=1 with claude on PATH")
 	}
 	t.Chdir(t.TempDir())
-	invoke(t, 0, "--claude", "init", "--owner", "Team", "--name", "team-tools")
-	invoke(t, 0, "--claude", "plugin-init", "sample", "--description", "Sample plugin", "--version", "1.0.0")
-	invoke(t, 0, "--claude", "plugin-add", "plugins/sample")
-	addRemotes(t, "--claude")
-	invoke(t, 0, "--claude", "validate", "--strict")
+	invoke(t, 0, "init", "--owner", "Team", "--name", "team-tools")
+	invoke(t, 0, "plugin-init", "sample", "--description", "Sample plugin", "--version", "1.0.0")
+	invoke(t, 0, "plugin-add", "plugins/sample")
+	addRemotes(t)
+	invoke(t, 0, "validate", "--strict")
 	for _, path := range []string{"plugins/sample", "."} {
 		output, err := exec.Command("claude", "plugin", "validate", path).CombinedOutput()
 		if err != nil {

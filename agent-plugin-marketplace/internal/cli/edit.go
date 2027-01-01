@@ -147,7 +147,7 @@ func (o *options) initMarket(path string) error {
 		return err
 	}
 	defer r.Close()
-	for _, d := range []string{"plugins", o.dir()} {
+	for _, d := range []string{"plugins", manifestDir} {
 		if o.dry {
 			if err := realDir(r, d); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
@@ -180,7 +180,7 @@ func (o *options) initPlugin(name string) error {
 	if err := absent(path); err != nil {
 		return err
 	}
-	dirs := []string{o.dir()}
+	dirs := []string{manifestDir}
 	files := map[string]object{}
 	for _, component := range o.with {
 		switch component {
@@ -224,7 +224,7 @@ func (o *options) initPlugin(name string) error {
 		if err := directory(r, d); err != nil {
 			return err
 		}
-		if d != o.dir() && d != "hooks" {
+		if d != manifestDir && d != "hooks" {
 			if err := r.WriteFile(d+"/.gitkeep", nil, 0644); err != nil {
 				return err
 			}
@@ -291,7 +291,7 @@ func (o *options) remove(name string) error {
 			if str(e, "source") != "./"+path {
 				return fmt.Errorf("deletion requires source ./%s", path)
 			}
-			for _, d := range []string{"plugins", path, o.dir(), path + "/" + o.dir()} {
+			for _, d := range []string{"plugins", path, manifestDir, path + "/" + manifestDir} {
 				if err := realDir(r, d); err != nil {
 					return err
 				}

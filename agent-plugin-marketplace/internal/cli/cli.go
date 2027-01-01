@@ -11,26 +11,21 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var Version = "0.2.0"
+var Version = "0.3.0"
 
 type options struct {
 	remoteOptions
-	claude, dry, machine, strict, del        bool
+	dry, machine, strict, del                bool
 	name, owner, email, description, version string
 	with                                     []string
 	warnings                                 []string
 }
 
-func (o *options) dir() string {
-	if o.claude {
-		return ".claude-plugin"
-	}
-	return ".agent-plugin"
-}
+const manifestDir = ".claude-plugin"
 
-func (o *options) market() string { return filepath.Join(o.dir(), "marketplace.json") }
+func (o *options) market() string { return filepath.Join(manifestDir, "marketplace.json") }
 
-func (o *options) manifest() string { return filepath.Join(o.dir(), "plugin.json") }
+func (o *options) manifest() string { return filepath.Join(manifestDir, "plugin.json") }
 
 func Run(args []string, out, stderr io.Writer) int {
 	o := &options{warnings: []string{}}
@@ -40,7 +35,6 @@ func Run(args []string, out, stderr io.Writer) int {
 	root.SetOut(out)
 	root.SetErr(stderr)
 	f := root.PersistentFlags()
-	f.BoolVar(&o.claude, "claude", false, "Use .claude-plugin manifests")
 	f.BoolVar(&o.dry, "dry-run", false, "Preview without writing")
 	f.BoolVar(&o.machine, "json", false, "Print structured results")
 	code := 2

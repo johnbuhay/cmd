@@ -4,10 +4,6 @@ Why the CLI that authors and validates plugin marketplaces works the way it does
 
 See also: [how-to](agent-plugin-marketplace-howto.md) | [review](agent-plugin-marketplace-review.md) | [source](../../agent-plugin-marketplace/)
 
-Draft, not yet reviewed by a person. Keep it on internal versions until the content is reviewed and verified.
-
-Written 2026-12-31 against version 0.2.0 in a working tree where the source and CI workflow were not yet committed.
-
 ## The central idea
 
 The tool is an **offline editor and linter for JSON manifests**. It reads and writes files under a directory, never fetches a plugin source and never runs plugin content. A passing `validate` means the metadata follows this tool's conventions. It does not mean a plugin can be fetched, installed or loaded.
@@ -23,7 +19,7 @@ The tool is an **offline editor and linter for JSON manifests**. It reads and wr
 
 ## Strategies
 
-1. **One code path, two layouts.** `--claude` only switches the manifest directory from `.agent-plugin` to `.claude-plugin`. The flag is not stored or detected, so every command needs it.
+1. **One layout.** Manifests live in `.claude-plugin/`, the directory Claude Code reads.
 2. **Scaffold and register are separate.** `plugin-init` creates files. `plugin-add` publishes them in the catalog, after checking the plugin. `validate` warns about plugins under `plugins/` that are not registered.
 3. **Check before writing.** `plugin-add` and `plugin-remove` refuse to edit a catalog that fails the catalog checks. `plugin-add` checks the result again with the new entry in it.
 4. **Replace whole files.** Updates write a temporary file and rename it over the original. New manifests are hard-linked into place, so creation does not overwrite an existing file. There is no lock: concurrent writers lose updates ([review M1](agent-plugin-marketplace-review.md#m1-concurrent-writers-lose-entries-and-all-report-success)).
@@ -95,7 +91,7 @@ flowchart TD
 | `plugin-validate` | `[directory]`, default `.` | `--strict` |
 | `validate` | `[directory]`, default `.` | `--strict` |
 
-Global flags are `--claude`, `--dry-run` and `--json`. `--help`, the root `--version`, and the `help` and `completion` subcommands come from Cobra.
+Global flags are `--dry-run` and `--json`. `--help`, the root `--version`, and the `help` and `completion` subcommands come from Cobra.
 
 The CLI's own code reads no environment variables. `TEST_CLAUDE=1` affects only the tests.
 
@@ -124,7 +120,6 @@ Based on the `claude plugin --help` command list in Claude Code 2.1.358. Only `v
 |---|---|---|
 | Create a catalog, add and remove entries | Yes | No such command in that list |
 | Scaffold a plugin | Under `plugins/` in the marketplace | `init`, under `~/.claude/skills/` |
-| `.agent-plugin` layout | Yes | Not tested |
 | Validation depth | Metadata conventions | Also parses hooks files and agent and command frontmatter |
 | Tag a release, install, evaluate | No | Yes |
 
@@ -133,9 +128,3 @@ Use this CLI to edit the catalog, and `claude plugin validate` as a second check
 ## Build and CI
 
 `make build` writes `bin/agent-plugin-marketplace`. `make test` runs `go test ./...` and `go vet ./...`. The [workflow](../../.github/workflows/agent-plugin-marketplace.yaml) runs both on pull requests to `main`, pushes to `main` and manual dispatch, on `ubuntu-latest`, with the Go version from `go.mod`.
-
-## Verified and not covered
-
-Verified on macOS arm64 with Go 1.27.5: build, tests, vet, and the behaviours above by running the binary in temporary directories, except where marked. Internals such as the write method were read from the source.
-
-Not covered: Linux, Windows, Go 1.25.0, a run of the CI workflow, and any remote source (nothing was fetched).

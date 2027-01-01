@@ -4,15 +4,13 @@ Create a plugin marketplace, add plugins to it and fix a failing check.
 
 See also: [design](agent-plugin-marketplace-design.md) | [review](agent-plugin-marketplace-review.md) | [source](../../agent-plugin-marketplace/)
 
-Draft, not yet reviewed by a person. Keep it on internal versions until the content is reviewed and verified. Written 2026-12-31 for version 0.2.0.
-
 ## The one thing to understand
 
-The CLI only edits and checks local files. **Run it from the marketplace root, and if your catalog is in `.claude-plugin/`, put `--claude` on every command.**
+The CLI only edits and checks local files. **Run it from the marketplace root.**
 
 ## Create a Claude marketplace
 
-You need Go 1.25 or newer (tested with 1.27.5). For the `.agent-plugin` layout, leave out `--claude`.
+You need Go 1.25 or newer (tested with 1.27.5).
 
 Build, from the `agent-plugin-marketplace/` directory.
 
@@ -25,14 +23,14 @@ Create the marketplace, here in a temporary directory.
 
 ```sh
 cd "$(mktemp -d)"
-"$cli" --claude init team-tools --owner "Platform Engineering" --description "Team plugins"
+"$cli" init team-tools --owner "Platform Engineering" --description "Team plugins"
 cd team-tools
 ```
 
 Scaffold a plugin and give it a skill.
 
 ```sh
-"$cli" --claude plugin-init example --description "Example plugin" --with skills,agents
+"$cli" plugin-init example --description "Example plugin" --with skills,agents
 mkdir plugins/example/skills/hello
 printf -- '---\nname: hello\ndescription: Say hello\n---\nSay hello.\n' > plugins/example/skills/hello/SKILL.md
 ```
@@ -40,9 +38,9 @@ printf -- '---\nname: hello\ndescription: Say hello\n---\nSay hello.\n' > plugin
 Check, register and check again.
 
 ```sh
-"$cli" --claude plugin-validate plugins/example
-"$cli" --claude plugin-add ./plugins/example
-"$cli" --claude validate --strict
+"$cli" plugin-validate plugins/example
+"$cli" plugin-add ./plugins/example
+"$cli" validate --strict
 ```
 
 Expected output, one line per command:
@@ -67,11 +65,11 @@ With 2.1.358, both passed with warnings about the missing `version` and `author`
 `--name` is required. Nothing is downloaded, so a typo in a repository name passes.
 
 ```sh
-"$cli" --claude plugin-add org/tool --source github --name tool --ref main
-"$cli" --claude plugin-add https://git.example.org/team/ops.git --source url --name ops
-"$cli" --claude plugin-add org/mono --source git-subdir --path plugins/docs --name docs
-"$cli" --claude plugin-add @org/checks --source npm --name checks --version 1.2.3
-"$cli" --claude plugin-add https://example.org/lint.zip --source archive --name lint
+"$cli" plugin-add org/tool --source github --name tool --ref main
+"$cli" plugin-add https://git.example.org/team/ops.git --source url --name ops
+"$cli" plugin-add org/mono --source git-subdir --path plugins/docs --name docs
+"$cli" plugin-add @org/checks --source npm --name checks --version 1.2.3
+"$cli" plugin-add https://example.org/lint.zip --source archive --name lint
 ```
 
 Supply URLs without embedded credentials, queries or fragments.
@@ -81,14 +79,14 @@ Supply URLs without embedded credentials, queries or fragments.
 Unlist it and keep the files:
 
 ```sh
-"$cli" --claude plugin-remove example
+"$cli" plugin-remove example
 ```
 
 To delete `plugins/NAME` as well, **commit or copy it first**. `--delete` removes uncommitted files and the CLI cannot restore them.
 
 ```sh
-"$cli" --claude plugin-remove example --delete --dry-run
-"$cli" --claude plugin-remove example --delete
+"$cli" plugin-remove example --delete --dry-run
+"$cli" plugin-remove example --delete
 ```
 
 Run one of these forms: once an entry is removed, a second `plugin-remove` says it is not registered. A dry run does not prove the deletion will succeed.
@@ -112,8 +110,8 @@ Success and warnings are on stderr.
 | `warning: <dir>: description differs from marketplace entry` (or `version`) | Edit one of the two so they match |
 | `warning: <name>: command source not inspected` | An existing `command` source was kept and not run |
 | `strict validation failed on warnings` | Fix the warnings above it, or drop `--strict` |
-| `openat .claude-plugin/marketplace.json: no such file or directory` | Wrong directory, or `--claude` used on a `.agent-plugin` marketplace (and the reverse for `openat .agent-plugin/...`) |
-| `openat .claude-plugin/plugin.json: no such file or directory` | The plugin has no manifest in this layout |
+| `openat .claude-plugin/marketplace.json: no such file or directory` | Wrong directory, or an old `.agent-plugin` marketplace: rename its manifest directories to `.claude-plugin` |
+| `openat .claude-plugin/plugin.json: no such file or directory` | The plugin has no manifest in `.claude-plugin/` |
 | `statat plugins: no such file or directory` | Create `plugins/` |
 | `statat <path>: no such file or directory` | The local path does not exist, or a remote shorthand was given without `--source` |
 | `LOCATION looks like a remote address (not shown): select --source` | A URL or `user@host` address was given as a local path. Add `--source` |
@@ -156,8 +154,6 @@ Success and warnings are on stderr.
 | 2 | Fix the command line. See `<command> --help` |
 
 ## Common problems
-
-**"`--claude validate` cannot open `plugin.json` for a plugin I just made."** The plugin was scaffolded without `--claude`. Move `plugins/NAME/.agent-plugin` to `plugins/NAME/.claude-plugin`.
 
 **"`plugin-remove` fails with the same error as `validate`."** A catalog that fails its checks cannot be edited by the CLI. Fix `marketplace.json` by hand, then run `validate`.
 

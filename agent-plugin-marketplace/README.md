@@ -19,9 +19,8 @@ cd team-tools
 "$cli" validate --strict
 ```
 
-By default the catalog lives in `.agent-plugin/marketplace.json` and each
-plugin has a `.agent-plugin/plugin.json`. Add **`--claude` to every command**
-to select `.claude-plugin` instead. Use a marketplace name such as
+The catalog lives in `.claude-plugin/marketplace.json` and each plugin has a
+`.claude-plugin/plugin.json`. Use a marketplace name such as
 `team-tools` because Claude reserves `agent-skills`. The CLI works offline
 and leaves installed plugins and user settings alone.
 
@@ -57,8 +56,7 @@ to check a generated marketplace and plugin with Claude's validator.
 
 ### Remote plugin sources in v0.2.0
 
-Run these examples from a marketplace root. Add `--claude` to each command
-for a Claude catalog. Replace the example locations with your own.
+Run these examples from a marketplace root. Replace the example locations with your own.
 
 ```sh
 "$cli" plugin-add org/tool --source github --name tool --ref main
@@ -87,5 +85,4 @@ not fetch files, verify remote availability or check downloaded contents.
 ## Layout
 
 The entry point is `main.go`. Command routing, manifest editing and validation
-live in `internal/cli`. Keep the default and `--claude` layouts covered by
-temporary-directory tests.
+live in `internal/cli`. Keep changes covered by temporary-directory tests.

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func addRemotes(t *testing.T, flags ...string) {
+func addRemotes(t *testing.T) {
 	t.Helper()
 	for _, args := range [][]string{
 		{"github", "org/example", "--name", "example", "--ref", "main", "--sha", strings.Repeat("a", 40)},
@@ -15,14 +15,14 @@ func addRemotes(t *testing.T, flags ...string) {
 		{"npm", "@org/plugin", "--name", "package", "--version", "1.2.3", "--registry", "https://registry.example.org"},
 		{"archive", "https://example.org/plugin.zip", "--name", "bundle", "--sha256", strings.Repeat("b", 64)},
 	} {
-		invoke(t, 0, append(append([]string{"plugin-add", "--source"}, args...), flags...)...)
+		invoke(t, 0, append([]string{"plugin-add", "--source"}, args...)...)
 	}
 }
 
 func TestRemoteCatalog(t *testing.T) {
 	t.Chdir(t.TempDir())
 	invoke(t, 0, "init", "--name", "demo", "--owner", "Team")
-	const file = ".agent-plugin/marketplace.json"
+	const file = ".claude-plugin/marketplace.json"
 	initial := contents(t, file)
 	invoke(t, 0, "plugin-add", "--source", "github", "org/example", "--name", "example", "--dry-run")
 	if contents(t, file) != initial {
@@ -88,7 +88,7 @@ func TestLocationWithCredentialsIsNotEchoed(t *testing.T) {
 			}
 		}
 	}
-	write(t, ".agent-plugin/marketplace.json", `{"name":"team-tools","owner":{"name":"Team"},"plugins":[{"name":"x","source":"https://user:hunter2@host.example/x.git"}]}`)
+	write(t, ".claude-plugin/marketplace.json", `{"name":"team-tools","owner":{"name":"Team"},"plugins":[{"name":"x","source":"https://user:hunter2@host.example/x.git"}]}`)
 	if got := invoke(t, 1, "validate", "--json"); strings.Contains(got, "hunter2") {
 		t.Fatalf("validate echoed the source: %s", got)
 	}
